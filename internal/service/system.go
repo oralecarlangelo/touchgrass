@@ -92,6 +92,7 @@ func NewSystem(cfg SystemConfig) *System {
 	system.snapshot.Freshness.Stale = true
 	system.images = []model.ImageView{}
 	system.storage.Entries = []model.StorageEntry{}
+	system.storage.Missing = []string{}
 	system.imagesFreshness = model.CollectionFreshness{Stale: true, LastErrorCategory: "not_collected"}
 	system.storage.Freshness = model.CollectionFreshness{Stale: true, LastErrorCategory: "not_collected"}
 

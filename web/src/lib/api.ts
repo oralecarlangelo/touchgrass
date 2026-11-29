@@ -1934,7 +1934,12 @@ export interface StorageUsage {
  image_layers_bytes: number | null;
  entries: { id: string; name: string; kind: string; size_bytes: number | null; status: string }[];
  freshness: ServiceFreshness;
+ /** Parts not measured in the last collection; older servers omit it. */
+ missing?: StoragePart[] | null;
 }
+
+export type StoragePart = 'images' | 'containers' | 'volumes' | 'build_cache';
+
 export function fetchStorageUsage(signal?: AbortSignal): Promise<StorageUsage> {
  return request<StorageUsage>('/api/storage/usage', { signal });
 }

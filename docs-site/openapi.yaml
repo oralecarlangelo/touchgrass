@@ -1481,6 +1481,13 @@ paths:
       operationId: storageUsage
       tags: [system]
       summary: Docker storage accounting with unknown sizes preserved
+      description: >-
+        Collected per part (images, volumes, build_cache, containers). `missing`
+        lists parts not measured in the last collection (previous values are
+        kept when known); `freshness.complete` is false when any part failed and
+        `freshness.last_error_category` is `timeout`, `permission_denied` or
+        `collection_failed`. `freshness.observed_at` is set when at least one
+        part succeeded.
       responses:
         '200':
           description: Storage result. See docs/storage-management.md for fields and limits.

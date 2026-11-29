@@ -17,4 +17,7 @@ type StorageUsage struct {
 	ImageLayersBytes *int64              `json:"image_layers_bytes"`
 	Entries          []StorageEntry      `json:"entries"`
 	Freshness        CollectionFreshness `json:"freshness"`
+	// Missing names parts (images, containers, volumes, build_cache) not
+	// measured in the last collection; their values may be carried over.
+	Missing []string `json:"missing"`
 }

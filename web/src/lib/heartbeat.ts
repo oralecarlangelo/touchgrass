@@ -2,9 +2,11 @@ import type { ContainerFreshness, ServiceFreshness } from './api.ts';
 
 export type HeartbeatState = 'waiting' | 'current' | 'degraded' | 'stale' | 'unavailable';
 
+const collectionFailureCategories = new Set(['collection_failed', 'timeout', 'permission_denied']);
+
 export function snapshotHeartbeat(freshness: ServiceFreshness): HeartbeatState {
   if (freshness.observed_at === null) {
-    return freshness.last_error_category === 'collection_failed' ? 'unavailable' : 'waiting';
+    return collectionFailureCategories.has(freshness.last_error_category ?? '') ? 'unavailable' : 'waiting';
   }
   if (freshness.stale) return 'stale';
   return freshness.complete ? 'current' : 'degraded';

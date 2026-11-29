@@ -103,6 +103,26 @@ and the result lands in deploy history.
    proxy idle or read timeout must be longer than that. A proxy that
    caps the total response time will still cut the stream at its cap.
 
+## Docker disk accounting is unavailable or partial
+
+Disk usage is measured in four parts — images, volumes, build cache and
+containers (in that order) — each with its own 50 s limit, every refresh
+(at least 5 min apart). A part that fails does not discard the others.
+
+- `freshness.complete: false` with a `missing` list (for example
+  `["containers"]`) means those parts were not measured this time; their
+  previous figures are kept when one exists. The page says "Some sizes could
+  not be measured this time".
+- `last_error_category` is `timeout` (Docker did not answer in time — usual
+  on a very busy host), `permission_denied` (the daemon refused the request)
+  or `collection_failed` (anything else).
+- The server log has one `storage part refresh degraded` warning per failed
+  part with `part`, `duration_ms` and `category`.
+
+Repeated `containers` timeouts on hosts with many containers are expected
+under heavy load; the other parts still update. Persistent
+`permission_denied` means the Docker socket access needs checking.
+
 ## The console shows stale data
 
 Metrics sample every 30s, logs tail every 5s. If the gap is longer

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"testing"
 	"time"
 
@@ -131,5 +132,81 @@ func checkColdStorageSnapshot(t *testing.T, system *System, daemon *storageSnaps
 
 	if daemon.storageCalls != 0 || daemon.imageCalls != 0 {
 		t.Fatal("cache reads called Docker")
+	}
+}
+
+const (
+	storageKindContainer = "container"
+	storageKindVolume    = "volume"
+	storageNewVolume     = "new-volume"
+)
+
+func TestApplyStorageKeepsPartialResults(t *testing.T) {
+	t.Parallel()
+
+	timeout := func(part string) docker.StoragePartError {
+		return docker.StoragePartError{Part: part, Duration: time.Second, Err: context.DeadlineExceeded}
+	}
+	previous := model.StorageUsage{
+		ImageLayersBytes: new(int64(700)),
+		Entries:          []model.StorageEntry{{ID: "old-container", Kind: storageKindContainer, SizeBytes: new(int64(5))}, {ID: "old-volume", Kind: storageKindVolume, SizeBytes: new(int64(9))}},
+	}
+	fresh := model.StorageUsage{ImageLayersBytes: new(int64(800)), Entries: []model.StorageEntry{{ID: storageNewVolume, Kind: storageKindVolume, SizeBytes: new(int64(50))}}}
+
+	tests := []struct {
+		name        string
+		seed        bool
+		usage       model.StorageUsage
+		err         error
+		wantObserve bool
+		wantIDs     []string
+		wantCat     string
+		wantMissing int
+	}{
+		{name: "all ok", usage: fresh, wantObserve: true, wantIDs: []string{storageNewVolume}},
+		{
+			name: "containers timeout keeps previous containers", seed: true, usage: fresh,
+			err:         &docker.StorageCollectionError{Parts: []docker.StoragePartError{timeout(docker.StoragePartContainers)}},
+			wantObserve: true, wantIDs: []string{storageNewVolume, "old-container"}, wantCat: docker.StorageErrorTimeout, wantMissing: 1,
+		},
+		{
+			name: "containers timeout without previous value", usage: fresh,
+			err:         &docker.StorageCollectionError{Parts: []docker.StoragePartError{timeout(docker.StoragePartContainers)}},
+			wantObserve: true, wantIDs: []string{storageNewVolume}, wantCat: docker.StorageErrorTimeout, wantMissing: 1,
+		},
+		{
+			name: "all parts fail",
+			err: &docker.StorageCollectionError{Parts: []docker.StoragePartError{
+				timeout(docker.StoragePartImages), timeout(docker.StoragePartVolumes), timeout(docker.StoragePartBuildCache), timeout(docker.StoragePartContainers),
+			}},
+			wantIDs: []string{}, wantCat: docker.StorageErrorTimeout, wantMissing: 4,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			system := NewSystem(SystemConfig{Docker: &storageSnapshotDaemon{}, Logger: slog.New(slog.DiscardHandler)})
+			if tt.seed {
+				system.storage = previous
+			}
+
+			system.applyStorage(time.Now().UTC(), tt.usage, tt.err)
+			got := readStorageSnapshot(t, system)
+
+			ids := make([]string, 0, len(got.Entries))
+			for _, entry := range got.Entries {
+				ids = append(ids, entry.ID)
+			}
+
+			if (got.Freshness.ObservedAt != nil) != tt.wantObserve || !slices.Equal(ids, tt.wantIDs) {
+				t.Fatalf("snapshot = %+v", got)
+			}
+
+			if got.Freshness.LastErrorCategory != tt.wantCat || len(got.Missing) != tt.wantMissing || got.Freshness.Complete != (tt.err == nil) {
+				t.Fatalf("freshness = %+v missing = %v", got.Freshness, got.Missing)
+			}
+		})
 	}
 }

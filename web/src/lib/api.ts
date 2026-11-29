@@ -1863,8 +1863,22 @@ export function discoverBuckets(connection: StorageConnectionInput): Promise<{ b
 export function saveStorageConnection(connection: StorageConnectionInput): Promise<BucketConnection> {
   return request('/api/storage/connection', jsonBody(connection));
 }
-export function fetchObjects(bucket: string, prefix: string, after: string): Promise<ObjectPage> {
-  return request(`/api/storage/objects?${new URLSearchParams({ bucket, prefix, after })}`);
+// Rows per page the server accepts for a listing (validated server-side too).
+export const objectPageSizes = [50, 100, 250, 500, 1000] as const;
+export type ObjectPageSize = (typeof objectPageSizes)[number];
+export const defaultObjectPageSize: ObjectPageSize = 100;
+export function isObjectPageSize(value: number): value is ObjectPageSize {
+  return (objectPageSizes as readonly number[]).includes(value);
+}
+export function fetchObjects(
+  bucket: string,
+  prefix: string,
+  after: string,
+  limit: ObjectPageSize = defaultObjectPageSize,
+  signal?: AbortSignal,
+): Promise<ObjectPage> {
+  const query = new URLSearchParams({ bucket, prefix, after, limit: String(limit) });
+  return request(`/api/storage/objects?${query}`, { signal });
 }
 export function objectAction<T>(body: { action: string; bucket: string; key: string; filename?: string; confirmation?: string }): Promise<T> {
   return request('/api/storage/action', jsonBody(body));

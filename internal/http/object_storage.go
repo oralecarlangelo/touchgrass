@@ -230,12 +230,22 @@ func (s *Server) objectConnection(w nethttp.ResponseWriter, bucket string) *obje
 func (s *Server) handleObjects(w nethttp.ResponseWriter, r *nethttp.Request) {
 	q := r.URL.Query()
 
+	limit, err := objectstore.ParsePageSize(q.Get("limit"))
+	if err != nil {
+		nethttp.Error(w, err.Error(), nethttp.StatusBadRequest)
+		return
+	}
+
 	objects := s.objectConnection(w, q.Get("bucket"))
 	if objects == nil {
 		return
 	}
 
-	page, err := objects.List(r.Context(), q.Get("bucket"), q.Get("prefix"), q.Get("after"))
+	page, err := objects.List(r.Context(), q.Get("bucket"), objectstore.ListOptions{
+		Prefix: q.Get("prefix"),
+		After:  q.Get("after"),
+		Limit:  limit,
+	})
 	if err != nil {
 		writeServiceError(w, s.logger, err, "could not list bucket objects")
 		return

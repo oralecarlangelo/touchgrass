@@ -55,18 +55,30 @@ func (f *fakeImageEditor) UntagImage(_ context.Context, name string) (docker.Ima
 
 // Fixture image ids.
 const (
-	imgA   = "sha256:aaa"
-	imgB   = "sha256:bbb"
-	imgC   = "sha256:ccc"
-	imgE   = "sha256:eee"
-	imgWeb = "sha256:web"
+	imgA    = "sha256:aaa"
+	imgB    = "sha256:bbb"
+	imgC    = "sha256:ccc"
+	imgE    = "sha256:eee"
+	imgFree = "sha256:free"
+	imgWeb  = "sha256:web"
+)
+
+// Fixture image names, container states and test-case labels.
+const (
+	tagWebV1       = "web:v1"
+	tagFreeV1      = "free:v1"
+	refBareApp     = "app"
+	caseEmptyTag   = "empty"
+	stateExited    = "exited"
+	stateRunning   = "running"
+	containerOther = "other"
 )
 
 func imageFixture() []model.ImageView {
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
 	return []model.ImageView{
-		{ID: imgA, RepoTags: []string{"web:v1"}, SizeBytes: 300, CreatedAt: base, Containers: 2, InUse: true},
+		{ID: imgA, RepoTags: []string{tagWebV1}, SizeBytes: 300, CreatedAt: base, Containers: 2, InUse: true},
 		{ID: imgB, RepoTags: []string{"api:v2"}, SizeBytes: 100, CreatedAt: base.Add(time.Hour)},
 		{
 			ID: imgC, RepoTags: []string{}, RepoDigests: []string{"Worker@sha256:dd"},
@@ -197,10 +209,10 @@ func TestParseImageTag(t *testing.T) {
 		wantErr string
 	}{
 		{name: "repo and tag", raw: "app:v2", want: "app:v2"},
-		{name: "no tag means latest", raw: "app", want: "app:latest"},
+		{name: "no tag means latest", raw: refBareApp, want: "app:latest"},
 		{name: "registry kept", raw: "registry.example.com:5000/team/app:1.0", want: "registry.example.com:5000/team/app:1.0"},
 		{name: "docker hub normalized", raw: "docker.io/library/nginx:1", want: "nginx:1"},
-		{name: "empty", raw: "  ", wantErr: msgTagEmpty},
+		{name: caseEmptyTag, raw: "  ", wantErr: msgTagEmpty},
 		{name: "uppercase", raw: "App:v1", wantErr: msgTagInvalid},
 		{name: "bad characters", raw: "app:v 1", wantErr: msgTagInvalid},
 		{name: "digest", raw: "app@sha256:" + strings.Repeat("a", 64), wantErr: msgTagDigest},
@@ -232,16 +244,16 @@ func newEditorSystem(t *testing.T) (*System, *fakeImageEditor) {
 
 	editor := &fakeImageEditor{
 		details: map[string]docker.ImageDetail{
-			imgWeb:         {ID: imgWeb, RepoTags: []string{"web:v1"}},
-			"sha256:free":  {ID: "sha256:free", RepoTags: []string{"free:v1", "free:latest"}},
-			"free:v1":      {ID: "sha256:free", RepoTags: []string{"free:v1", "free:latest"}},
-			"web:v1":       {ID: imgWeb, RepoTags: []string{"web:v1"}},
+			imgWeb:         {ID: imgWeb, RepoTags: []string{tagWebV1}},
+			imgFree:        {ID: imgFree, RepoTags: []string{tagFreeV1, "free:latest"}},
+			tagFreeV1:      {ID: imgFree, RepoTags: []string{tagFreeV1, "free:latest"}},
+			tagWebV1:       {ID: imgWeb, RepoTags: []string{tagWebV1}},
 			"sha256:alone": {ID: "sha256:alone", RepoTags: []string{"alone:v1"}},
 		},
 		containers: []docker.Container{
-			{ID: "c1", Name: "web-green", ImageID: imgWeb, State: "exited"},
-			{ID: "c2", Name: "web-blue", ImageID: imgWeb, State: "running"},
-			{ID: "c3", Name: "other", ImageID: "sha256:zzz"},
+			{ID: "c1", Name: "web-green", ImageID: imgWeb, State: stateExited},
+			{ID: "c2", Name: "web-blue", ImageID: imgWeb, State: stateRunning},
+			{ID: "c3", Name: containerOther, ImageID: "sha256:zzz"},
 		},
 	}
 
@@ -262,7 +274,7 @@ func TestSystemDeleteImage(t *testing.T) {
 			name: "used by stopped and running containers", id: imgWeb, wantErr: ErrConflict,
 			wantMessage: "This image is used by 2 containers (web-blue, web-green). Stop and remove them first.",
 		},
-		{name: "unused image removed", id: "sha256:free", wantRemoved: true},
+		{name: "unused image removed", id: imgFree, wantRemoved: true},
 		{name: "unknown image", id: "sha256:missing", wantErr: ErrNotFound, wantMessage: msgImageNotFound},
 	}
 
@@ -326,8 +338,8 @@ func TestSystemTagImage(t *testing.T) {
 		wantTagged string
 	}{
 		{name: "new name", id: imgWeb, tag: "web:v2", wantTagged: "sha256:web=web:v2"},
-		{name: "name already here", id: imgWeb, tag: "web:v1", wantErr: ErrConflict},
-		{name: "name on another image", id: imgWeb, tag: "free:v1", wantErr: ErrConflict},
+		{name: "name already here", id: imgWeb, tag: tagWebV1, wantErr: ErrConflict},
+		{name: "name on another image", id: imgWeb, tag: tagFreeV1, wantErr: ErrConflict},
 		{name: "invalid name", id: imgWeb, tag: "Web:v2", wantErr: ErrInvalidInput},
 		{name: "unknown image", id: "sha256:missing", tag: "x:v1", wantErr: ErrNotFound},
 	}
@@ -363,11 +375,11 @@ func TestSystemUntagImage(t *testing.T) {
 		tag     string
 		wantErr error
 	}{
-		{name: "one of two names", id: "sha256:free", tag: "free:latest"},
-		{name: "name without tag matches latest", id: "sha256:free", tag: "free"},
+		{name: "one of two names", id: imgFree, tag: "free:latest"},
+		{name: "name without tag matches latest", id: imgFree, tag: "free"},
 		{name: "only name", id: "sha256:alone", tag: "alone:v1", wantErr: ErrConflict},
-		{name: "name not on image", id: "sha256:free", tag: "web:v1", wantErr: ErrNotFound},
-		{name: "digest refused", id: "sha256:free", tag: "free@sha256:x", wantErr: ErrInvalidInput},
+		{name: "name not on image", id: imgFree, tag: tagWebV1, wantErr: ErrNotFound},
+		{name: "digest refused", id: imgFree, tag: "free@sha256:x", wantErr: ErrInvalidInput},
 	}
 
 	for _, tt := range tests {
@@ -396,9 +408,9 @@ func TestSystemImageChangeRefreshesCache(t *testing.T) {
 	t.Parallel()
 
 	system, editor := newEditorSystem(t)
-	editor.images = []docker.Image{{ID: "sha256:free", RepoTags: []string{"free:v1"}}}
+	editor.images = []docker.Image{{ID: imgFree, RepoTags: []string{tagFreeV1}}}
 
-	if _, err := system.UntagImage(context.Background(), "sha256:free", "free:latest"); err != nil {
+	if _, err := system.UntagImage(context.Background(), imgFree, "free:latest"); err != nil {
 		t.Fatalf("UntagImage() error = %v", err)
 	}
 

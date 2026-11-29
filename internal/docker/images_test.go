@@ -7,6 +7,9 @@ import (
 	"github.com/docker/docker/api/types/image"
 )
 
+// digestRef is a repo digest that must never be shown as a tag.
+const digestRef = "app@sha256:aa"
+
 func TestSummarizeImages(t *testing.T) {
 	t.Parallel()
 
@@ -66,10 +69,10 @@ func TestSplitImageNames(t *testing.T) {
 	}{
 		{
 			name:        "digest names mixed into tags",
-			repoTags:    []string{"app:v1", "app@sha256:aa", "<none>:<none>"},
-			repoDigests: []string{"app@sha256:aa", "<none>@<none>"},
+			repoTags:    []string{"app:v1", digestRef, "<none>:<none>"},
+			repoDigests: []string{digestRef, "<none>@<none>"},
 			wantTags:    []string{"app:v1"},
-			wantDigests: []string{"app@sha256:aa"},
+			wantDigests: []string{digestRef},
 		},
 		{
 			name:        "no names",
@@ -100,7 +103,7 @@ func TestSplitImageNames(t *testing.T) {
 func TestSummarizeImagesDigestOnlyIsDangling(t *testing.T) {
 	t.Parallel()
 
-	got := summarizeImages([]image.Summary{{ID: "sha256:d", RepoTags: []string{"app@sha256:aa"}}})
+	got := summarizeImages([]image.Summary{{ID: "sha256:d", RepoTags: []string{digestRef}}})
 	if !got[0].Dangling || len(got[0].RepoTags) != 0 || len(got[0].RepoDigests) != 1 {
 		t.Errorf("digest-only image = %+v, want dangling with one digest", got[0])
 	}

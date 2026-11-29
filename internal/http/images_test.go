@@ -12,6 +12,9 @@ import (
 	"github.com/oralecarlangelo/touchgrass/internal/store"
 )
 
+// imageSearchTerm is the free-text image filter used across query tests.
+const imageSearchTerm = "web"
+
 func TestParseImageQuery(t *testing.T) {
 	t.Parallel()
 
@@ -29,7 +32,7 @@ func TestParseImageQuery(t *testing.T) {
 		{
 			name: "every value",
 			raw:  "page=3&per_page=100&q=web&sort=name&order=asc&status=dangling",
-			want: model.ImageQuery{Page: 3, PerPage: 100, Q: "web", Sort: "name", Order: "asc", Status: "dangling"},
+			want: model.ImageQuery{Page: 3, PerPage: 100, Q: imageSearchTerm, Sort: "name", Order: "asc", Status: "dangling"},
 		},
 		{name: "page zero", raw: "page=0", wantErr: true},
 		{name: "page text", raw: "page=two", wantErr: true},

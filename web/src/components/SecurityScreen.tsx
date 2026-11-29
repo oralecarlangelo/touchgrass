@@ -1,5 +1,5 @@
 import { useCallback, useState, type ReactNode } from 'react';
-import { ShieldAlert, ShieldCheck, TriangleAlert, type LucideIcon } from 'lucide-react';
+import { FileQuestion, ShieldAlert, ShieldCheck, TriangleAlert, type LucideIcon } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -29,6 +29,7 @@ import FindingDetail from './security/FindingDetail.tsx';
 import PolicyDialog from './security/PolicyDialog.tsx';
 import {
   acknowledgeSecurityFinding,
+  ApiError,
   createSecurityPolicy,
   deleteSecurityPolicy,
   fetchSecurityFinding,
@@ -174,11 +175,13 @@ export function SecurityScreenView({
 
 export default function SecurityScreen({
   isAdmin,
+  canReadNotifications,
   onUnauthorized,
   onSelectContainer,
   initialFindingId,
 }: {
   isAdmin: boolean;
+  canReadNotifications: boolean;
   onUnauthorized: () => void;
   onSelectContainer: (id: string) => void;
   initialFindingId?: number | null;
@@ -204,7 +207,14 @@ export default function SecurityScreen({
   }, signal), [source, query, page, severity, status]);
   const linkedId = initialFindingId !== dismissedFinding ? initialFindingId : null;
   const readLinkedFinding = useCallback(
-    (signal: AbortSignal) => fetchSecurityFinding(linkedId ?? 0, signal), [linkedId],
+    async (signal: AbortSignal) => {
+      try {
+        return await fetchSecurityFinding(linkedId ?? 0, signal);
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 404) return null;
+        throw error;
+      }
+    }, [linkedId],
   );
 
   const summary = usePanelRead('fleet', fetchSecuritySummary, refresh, onUnauthorized);
@@ -250,7 +260,24 @@ export default function SecurityScreen({
   return (
     <div className="space-y-4">
       {linked.error !== null && (
-        <ErrorState title="Couldn’t open the linked finding" message={linked.error} onRetry={linked.retry} />
+        <Alert>
+          <TriangleAlert className="text-amber-600! dark:text-amber-400!" aria-hidden />
+          <AlertTitle>Couldn’t load finding #{linkedId}</AlertTitle>
+          <AlertDescription>
+            <p>Try again to reopen this finding. You can still browse the findings below.</p>
+            <Button variant="outline" size="sm" className="mt-1" onClick={linked.retry}>Try again</Button>
+          </AlertDescription>
+        </Alert>
+      )}
+      {linkedId != null && !linked.loading && linked.error === null && linked.data === null && (
+        <Alert className="bg-muted/40">
+          <FileQuestion aria-hidden />
+          <AlertTitle>Finding #{linkedId} is unavailable</AlertTitle>
+          <AlertDescription>
+            <p>The original finding details are no longer available. Review current findings below.</p>
+            {canReadNotifications && <a href="#/notifications" className="font-medium underline underline-offset-4">Back to notifications</a>}
+          </AlertDescription>
+        </Alert>
       )}
       <SecurityScreenView
         summary={summary.data}

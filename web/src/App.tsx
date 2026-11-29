@@ -529,7 +529,8 @@ export default function App() {
                 can={can}
                 onUnauthorized={handleUnauthorized}
                 isAdmin={can('notifications.ack')}
-                onReadChange={notificationPreview.retry}
+                readRevision={notificationPreview.readRevision}
+                onReadChange={notificationPreview.onReadChange}
                 onSelectSecurityFinding={(id) => {
                   setSelectedSecurityFindingId(id);
                   setView('security');
@@ -538,6 +539,7 @@ export default function App() {
             ) : view === 'security' ? (
               <SecurityScreen
                 isAdmin={can('security.manage')}
+                canReadNotifications={canReadNotifications}
                 onUnauthorized={handleUnauthorized}
                 onSelectContainer={setSelectedContainerId}
                 initialFindingId={selectedSecurityFindingId}

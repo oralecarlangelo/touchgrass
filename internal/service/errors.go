@@ -15,3 +15,7 @@ var ErrConflict = errors.New("service: conflict")
 // ErrUnauthorized reports a missing, malformed, or revoked credential.
 // Handlers translate it to 401 without logging secrets.
 var ErrUnauthorized = errors.New("service: unauthorized")
+
+// ErrNotFound reports a resource the request names that does not exist.
+// Handlers translate it to 404, showing the message after the prefix.
+var ErrNotFound = errors.New("service: not found")

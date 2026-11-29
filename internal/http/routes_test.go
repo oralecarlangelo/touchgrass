@@ -406,8 +406,8 @@ func TestRouteTableIsConsistent(t *testing.T) {
 		}
 	}
 
-	if len(seen) != 106 {
-		t.Errorf("route table has %d routes, want 106", len(seen))
+	if len(seen) != 109 {
+		t.Errorf("route table has %d routes, want 109", len(seen))
 	}
 }
 
@@ -566,6 +566,9 @@ func TestAllServicesAccountsMatchTheLegacyGate(t *testing.T) {
 		"POST /api/storage/connection",
 		"GET /api/storage/content",
 		"PUT /api/storage/content",
+		"DELETE /api/docker/images/{id}",
+		"POST /api/docker/images/{id}/tags",
+		"DELETE /api/docker/images/{id}/tags",
 	)
 
 	for _, name := range adminOnly {

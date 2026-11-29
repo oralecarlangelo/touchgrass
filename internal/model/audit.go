@@ -38,6 +38,7 @@ const (
 	AuditNotificationRead     = "notification_read"
 	AuditStorageAction        = "storage_action"
 	AuditSelfUpdate           = "self_update"
+	AuditImageAction          = "image_action"
 )
 
 // Audit results recorded in the append-only log.

@@ -155,7 +155,7 @@ func TestMigrateUp(t *testing.T) {
 	want := []string{
 		"0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010",
 		"0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019", "0020",
-		"0021", "0022", "0023", "0024", "0025", "0026", "0027", "0028", "0029",
+		"0021", "0022", "0023", "0024", "0025", "0026", "0027", "0028", "0029", "0030",
 	}
 
 	if !slices.Equal(applied, want) {
@@ -182,8 +182,8 @@ func TestMigrationStatus(t *testing.T) {
 		t.Fatalf("MigrationStatus() error = %v, want nil", err)
 	}
 
-	if len(applied) != 29 || len(pending) != 0 {
-		t.Errorf("MigrationStatus() = (%v, %v), want (29 applied, 0 pending)", applied, pending)
+	if len(applied) != 30 || len(pending) != 0 {
+		t.Errorf("MigrationStatus() = (%v, %v), want (30 applied, 0 pending)", applied, pending)
 	}
 }
 

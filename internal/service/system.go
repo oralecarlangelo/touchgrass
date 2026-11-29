@@ -132,12 +132,14 @@ func (s *System) collectImages(ctx context.Context) ([]model.ImageView, error) {
 
 	for _, img := range images {
 		views = append(views, model.ImageView{
-			ID:         img.ID,
-			RepoTags:   img.RepoTags,
-			SizeBytes:  img.Size,
-			CreatedAt:  time.Unix(img.Created, 0).UTC(),
-			Containers: img.Containers,
-			Dangling:   img.Dangling,
+			ID:          img.ID,
+			RepoTags:    nonNil(img.RepoTags),
+			RepoDigests: nonNil(img.RepoDigests),
+			SizeBytes:   img.Size,
+			CreatedAt:   time.Unix(img.Created, 0).UTC(),
+			Containers:  img.Containers,
+			Dangling:    img.Dangling,
+			InUse:       img.Containers > 0,
 		})
 	}
 

@@ -14,12 +14,13 @@ import (
 
 // Image is one local daemon image.
 type Image struct {
-	ID         string
-	RepoTags   []string
-	Size       int64
-	Created    int64
-	Containers int64
-	Dangling   bool
+	ID          string
+	RepoTags    []string
+	RepoDigests []string
+	Size        int64
+	Created     int64
+	Containers  int64
+	Dangling    bool
 }
 
 // DaemonInfo is the subset of docker info the System screen needs.
@@ -60,13 +61,15 @@ func summarizeImages(summaries []image.Summary) []Image {
 	images := make([]Image, 0, len(summaries))
 
 	for _, summary := range summaries {
+		tags, digests := splitImageNames(summary.RepoTags, summary.RepoDigests)
 		images = append(images, Image{
-			ID:         summary.ID,
-			RepoTags:   summary.RepoTags,
-			Size:       summary.Size,
-			Created:    summary.Created,
-			Containers: summary.Containers,
-			Dangling:   isDangling(summary),
+			ID:          summary.ID,
+			RepoTags:    tags,
+			RepoDigests: digests,
+			Size:        summary.Size,
+			Created:     summary.Created,
+			Containers:  summary.Containers,
+			Dangling:    len(tags) == 0,
 		})
 	}
 
@@ -84,19 +87,28 @@ func summarizeImages(summaries []image.Summary) []Image {
 	return images
 }
 
-// isDangling reports untagged images: no tags, or only none placeholders.
-func isDangling(summary image.Summary) bool {
-	if len(summary.RepoTags) == 0 {
-		return true
-	}
+// splitImageNames separates real repo:tag names from repo@digest names.
+// Some daemons report digest names inside RepoTags; both lists drop
+// <none> placeholders, are de-duplicated and sorted.
+func splitImageNames(repoTags, repoDigests []string) ([]string, []string) {
+	tags := []string{}
+	digests := []string{}
 
-	for _, tag := range summary.RepoTags {
-		if tag != "<none>:<none>" && !strings.HasPrefix(tag, "<none>") {
-			return false
+	for _, name := range append(append([]string{}, repoTags...), repoDigests...) {
+		switch {
+		case name == "" || strings.HasPrefix(name, "<none>"):
+			continue
+		case strings.Contains(name, "@"):
+			digests = append(digests, name)
+		default:
+			tags = append(tags, name)
 		}
 	}
 
-	return true
+	slices.Sort(tags)
+	slices.Sort(digests)
+
+	return slices.Compact(tags), slices.Compact(digests)
 }
 
 // PruneImages removes dangling images only, never tagged ones.

@@ -29,7 +29,7 @@ func (a *Audit) Record(ctx context.Context, record model.AuditRecord) (int64, er
 	}
 
 	switch record.Action {
-	case model.AuditStorageAction, model.AuditCutover,
+	case model.AuditStorageAction, model.AuditImageAction, model.AuditCutover,
 		model.AuditSelfUpdate,
 		model.AuditRollback,
 		model.AuditLogin,

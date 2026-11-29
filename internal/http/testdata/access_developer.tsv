@@ -84,6 +84,9 @@ POST /api/system/containers/{id}/approve	403	403	403
 POST /api/system/containers/{id}/ignore	403	403	403
 GET /api/docker/images	reach	403	403
 POST /api/docker/images/prune	403	403	403
+DELETE /api/docker/images/{id}	403	403	403
+POST /api/docker/images/{id}/tags	403	403	403
+DELETE /api/docker/images/{id}/tags	403	403	403
 GET /api/performance/summary	reach	403	403
 GET /api/performance/timeline	reach	403	403
 GET /api/performance/routes	reach	403	403

@@ -84,6 +84,9 @@ func writeServiceError(
 	case errors.Is(err, service.ErrConflict):
 		message := strings.TrimPrefix(err.Error(), service.ErrConflict.Error()+": ")
 		writeError(w, logger, err, message, "conflict", nethttp.StatusConflict)
+	case errors.Is(err, service.ErrNotFound):
+		message := strings.TrimPrefix(err.Error(), service.ErrNotFound.Error()+": ")
+		writeError(w, logger, err, message, "not_found", nethttp.StatusNotFound)
 	case errors.Is(err, store.ErrServiceNotFound):
 		writeError(w, logger, err, "unknown service", "not_found", nethttp.StatusNotFound)
 	case errors.Is(err, store.ErrKeyNotFound):

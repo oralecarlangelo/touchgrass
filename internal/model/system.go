@@ -4,12 +4,65 @@ import "time"
 
 // ImageView is one local daemon image for the Images screen.
 type ImageView struct {
-	ID         string    `json:"id"`
-	RepoTags   []string  `json:"repo_tags"`
-	SizeBytes  int64     `json:"size_bytes"`
-	CreatedAt  time.Time `json:"created_at"`
-	Containers int64     `json:"containers"`
-	Dangling   bool      `json:"dangling"`
+	ID          string    `json:"id"`
+	RepoTags    []string  `json:"repo_tags"`
+	RepoDigests []string  `json:"repo_digests"`
+	SizeBytes   int64     `json:"size_bytes"`
+	CreatedAt   time.Time `json:"created_at"`
+	Containers  int64     `json:"containers"`
+	Dangling    bool      `json:"dangling"`
+	InUse       bool      `json:"in_use"`
+}
+
+// Image list sort keys, orders and status filters.
+const (
+	ImageSortCreated    = "created"
+	ImageSortSize       = "size"
+	ImageSortName       = "name"
+	ImageSortContainers = "containers"
+
+	ImageOrderAsc  = "asc"
+	ImageOrderDesc = "desc"
+
+	ImageStatusAll      = "all"
+	ImageStatusInUse    = "in_use"
+	ImageStatusUnused   = "unused"
+	ImageStatusDangling = "dangling"
+)
+
+// ImageQuery selects one page of the cached image inventory.
+type ImageQuery struct {
+	Page    int
+	PerPage int
+	Q       string
+	Sort    string
+	Order   string
+	Status  string
+}
+
+// ImageSummary totals the whole inventory, ignoring any filter.
+type ImageSummary struct {
+	Count         int   `json:"count"`
+	SizeBytes     int64 `json:"size_bytes"`
+	InUseCount    int   `json:"in_use_count"`
+	UnusedCount   int   `json:"unused_count"`
+	DanglingCount int   `json:"dangling_count"`
+	DanglingBytes int64 `json:"dangling_bytes"`
+}
+
+// ImagePage is one filtered, sorted page plus whole-inventory totals.
+type ImagePage struct {
+	Images  []ImageView
+	Total   int
+	Page    int
+	PerPage int
+	Summary ImageSummary
+}
+
+// ImageChangeView reports what an image delete or untag removed.
+type ImageChangeView struct {
+	Deleted  int `json:"deleted"`
+	Untagged int `json:"untagged"`
 }
 
 // ImagePruneView reports one dangling-prune run.

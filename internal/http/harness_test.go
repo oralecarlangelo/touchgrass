@@ -125,6 +125,9 @@ func testAdminSubject() authz.Subject {
 	}
 }
 
+// testImageID is the one image the harness daemon holds.
+const testImageID = "sha256:harness"
+
 // stubStatsLister fakes docker listing plus stats with empty data.
 type stubStatsLister struct{}
 
@@ -156,6 +159,31 @@ func (s stubStatsLister) Images(_ context.Context) ([]docker.Image, error) {
 
 func (s stubStatsLister) PruneImages(_ context.Context) (docker.PruneReport, error) {
 	return docker.PruneReport{Deleted: 1, ReclaimedBytes: 42}, nil
+}
+
+func (s stubStatsLister) InspectImage(_ context.Context, ref string) (docker.ImageDetail, error) {
+	switch ref {
+	case testImageID, "app:test", "app:extra":
+		return docker.ImageDetail{ID: testImageID, RepoTags: []string{"app:test"}, RepoDigests: []string{}}, nil
+	case "sha256:twonames":
+		return docker.ImageDetail{ID: "sha256:twonames", RepoTags: []string{"app:a", "app:b"}}, nil
+	case "other:v1":
+		return docker.ImageDetail{ID: "sha256:other"}, nil
+	default:
+		return docker.ImageDetail{}, docker.ErrImageNotFound
+	}
+}
+
+func (s stubStatsLister) RemoveImage(_ context.Context, _ docker.ImageDetail) (docker.ImageRemoveReport, error) {
+	return docker.ImageRemoveReport{Deleted: 2, Untagged: 1}, nil
+}
+
+func (s stubStatsLister) TagImage(_ context.Context, _, _ string) error {
+	return nil
+}
+
+func (s stubStatsLister) UntagImage(_ context.Context, _ string) (docker.ImageRemoveReport, error) {
+	return docker.ImageRemoveReport{Untagged: 1}, nil
 }
 
 func (s stubStatsLister) DaemonInfo(_ context.Context) (docker.DaemonInfo, error) {

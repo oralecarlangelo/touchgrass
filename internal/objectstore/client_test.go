@@ -43,7 +43,7 @@ func TestBucketAllowlistAndReadOnly(t *testing.T) {
 		name string
 		run  func() error
 	}{
-		{name: "outside allowlist", run: func() error { _, err := c.List(t.Context(), "other-bucket", "", ""); return err }},
+		{name: "outside allowlist", run: func() error { _, err := c.List(t.Context(), "other-bucket", ListOptions{}); return err }},
 		{name: "upload disabled", run: func() error { _, err := c.PrepareUpload(t.Context(), "example-assets", "", "a.txt"); return err }},
 		{name: "folder disabled", run: func() error { return c.CreateFolder(t.Context(), "example-assets", "folder/") }},
 		{name: "delete disabled", run: func() error { return c.Delete(t.Context(), "example-assets", "a.txt") }},
@@ -78,13 +78,93 @@ func TestListBoundedPage(t *testing.T) {
 		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body.String())), Request: r}, nil
 	}))
 
-	page, err := c.List(t.Context(), "example-assets", "photos/", "")
+	page, err := c.List(t.Context(), "example-assets", ListOptions{Prefix: "photos/"})
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	if len(page.Objects) != 100 || page.Next != "opaque-next+token" {
 		t.Fatalf("page = %+v", page)
+	}
+}
+
+func TestParsePageSize(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		raw     string
+		want    int
+		wantErr bool
+	}{
+		{name: "default", raw: "", want: DefaultPageSize},
+		{name: "fifty", raw: "50", want: 50},
+		{name: "thousand", raw: "1000", want: 1000},
+		{name: "unlisted", raw: "75", wantErr: true},
+		{name: "too large", raw: "5000", wantErr: true},
+		{name: "zero", raw: "0", wantErr: true},
+		{name: "negative", raw: "-100", wantErr: true},
+		{name: "padded", raw: "0100", wantErr: true},
+		{name: "text", raw: "all", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := ParsePageSize(tt.raw)
+			if (err != nil) != tt.wantErr || got != tt.want {
+				t.Fatalf("ParsePageSize(%q) = %d, %v", tt.raw, got, err)
+			}
+		})
+	}
+}
+
+func TestListPageSize(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		limit    int
+		returned int
+		wantKeys string
+		wantErr  bool
+	}{
+		{name: "default size", limit: 0, returned: 100, wantKeys: "100"},
+		{name: "small page", limit: 50, returned: 50, wantKeys: "50"},
+		{name: "large page", limit: 1000, returned: 1000, wantKeys: "1000"},
+		{name: "storage ignores size", limit: 50, returned: 51, wantKeys: "50", wantErr: true},
+		{name: "unlisted size", limit: 7, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := testClient(t, false, testTransport(func(r *http.Request) (*http.Response, error) {
+				if got := r.URL.Query().Get("max-keys"); got != tt.wantKeys {
+					t.Errorf("max-keys = %q, want %q", got, tt.wantKeys)
+				}
+
+				var body strings.Builder
+				body.WriteString(`<ListBucketResult><Name>example-assets</Name><IsTruncated>false</IsTruncated>`)
+
+				for i := range tt.returned {
+					fmt.Fprintf(&body, `<Contents><Key>docs/%04d.txt</Key><Size>3</Size></Contents>`, i)
+				}
+
+				body.WriteString(`</ListBucketResult>`)
+
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body.String())), Request: r}, nil
+			}))
+
+			page, err := c.List(t.Context(), "example-assets", ListOptions{Prefix: "docs/", Limit: tt.limit})
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("List() error = %v, wantErr %t", err, tt.wantErr)
+			}
+
+			if !tt.wantErr && len(page.Objects) != tt.returned {
+				t.Fatalf("got %d objects, want %d", len(page.Objects), tt.returned)
+			}
+		})
 	}
 }
 
@@ -127,7 +207,7 @@ func TestListCancelled(t *testing.T) {
 	cancel()
 
 	c := testClient(t, false, testTransport(func(r *http.Request) (*http.Response, error) { return nil, r.Context().Err() }))
-	if _, err := c.List(ctx, "example-assets", "", ""); err == nil {
+	if _, err := c.List(ctx, "example-assets", ListOptions{}); err == nil {
 		t.Fatal("cancelled listing must fail")
 	}
 }
@@ -135,7 +215,7 @@ func TestListCancelled(t *testing.T) {
 func TestObjectPageMixedPrefixesAndMissingCursor(t *testing.T) {
 	t.Parallel()
 
-	_, err := objectPage(minio.ListBucketV2Result{IsTruncated: true})
+	_, err := objectPage(minio.ListBucketV2Result{IsTruncated: true}, DefaultPageSize)
 	if err == nil {
 		t.Fatal("truncated response without cursor must fail")
 	}

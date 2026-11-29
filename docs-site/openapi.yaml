@@ -1481,6 +1481,13 @@ paths:
       operationId: storageUsage
       tags: [system]
       summary: Docker storage accounting with unknown sizes preserved
+      description: >-
+        Collected per part (images, volumes, build_cache, containers). `missing`
+        lists parts not measured in the last collection (previous values are
+        kept when known); `freshness.complete` is false when any part failed and
+        `freshness.last_error_category` is `timeout`, `permission_denied` or
+        `collection_failed`. `freshness.observed_at` is set when at least one
+        part succeeded.
       responses:
         '200':
           description: Storage result. See docs/storage-management.md for fields and limits.
@@ -1593,7 +1600,14 @@ paths:
       x-touchgrass-scope: fleet
       operationId: listImages
       tags: [system]
-      summary: Local daemon images, newest first
+      summary: One filtered, sorted page of the cached local image inventory
+      parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 }, description: "1-based; clamped to the last page" }
+        - { name: per_page, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 25 } }
+        - { name: q, in: query, schema: { type: string }, description: "Case-insensitive substring over tags, digests and id" }
+        - { name: sort, in: query, schema: { type: string, enum: [created, size, name, containers], default: created } }
+        - { name: order, in: query, schema: { type: string, enum: [asc, desc], default: desc } }
+        - { name: status, in: query, schema: { type: string, enum: [all, in_use, unused, dangling], default: all } }
       responses:
         '200':
           description: Images
@@ -1601,11 +1615,89 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [images]
+                required: [images, freshness, total, page, per_page, summary]
                 properties:
                   images:
                     type: array
                     items: { $ref: '#/components/schemas/Image' }
+                  freshness: { type: object }
+                  total: { type: integer, description: Rows matching the filter }
+                  page: { type: integer }
+                  per_page: { type: integer }
+                  summary:
+                    type: object
+                    description: Totals over every image, ignoring the filter
+                    required: [count, size_bytes, in_use_count, unused_count, dangling_count, dangling_bytes]
+                    properties:
+                      count: { type: integer }
+                      size_bytes: { type: integer }
+                      in_use_count: { type: integer }
+                      unused_count: { type: integer }
+                      dangling_count: { type: integer, description: Dangling images no container uses }
+                      dangling_bytes: { type: integer }
+        '400': { description: Bad query value }
+  /docker/images/{id}:
+    delete:
+      x-touchgrass-capability: host.manage
+      x-touchgrass-scope: fleet
+      operationId: deleteImage
+      tags: [system]
+      summary: Remove an image no container (running or stopped) uses; never forced
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Removal report
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImageChange' }
+        '404': { description: Unknown image }
+        '409': { description: A container or child image still uses it }
+  /docker/images/{id}/tags:
+    post:
+      x-touchgrass-capability: host.manage
+      x-touchgrass-scope: fleet
+      operationId: tagImage
+      tags: [system]
+      summary: Add a repo:tag name; never moves a name from another image
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tag]
+              properties:
+                tag: { type: string, description: "repo:tag; a missing tag means :latest; digests are rejected" }
+      responses:
+        '200':
+          description: The image after tagging
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Image' }
+        '400': { description: Invalid name }
+        '404': { description: Unknown image }
+        '409': { description: The name already exists }
+    delete:
+      x-touchgrass-capability: host.manage
+      x-touchgrass-scope: fleet
+      operationId: untagImage
+      tags: [system]
+      summary: Remove one name; refuses the image's only name
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: tag, in: query, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Removal report
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImageChange' }
+        '400': { description: Invalid name }
+        '404': { description: Unknown image, or the name is not on it }
+        '409': { description: It is the image's only name }
   /docker/images/prune:
     post:
       x-touchgrass-capability: host.manage
@@ -3502,16 +3594,28 @@ components:
         created_at: { type: string, format: date-time }
     Image:
       type: object
-      required: [id, repo_tags, size_bytes, created_at, containers, dangling]
+      required: [id, repo_tags, repo_digests, size_bytes, created_at, containers, dangling, in_use]
       properties:
         id: { type: string }
         repo_tags:
           type: array
+          description: Real repo:tag names only
+          items: { type: string }
+        repo_digests:
+          type: array
+          description: repo@sha256 names
           items: { type: string }
         size_bytes: { type: integer }
         created_at: { type: string, format: date-time }
         containers: { type: integer }
-        dangling: { type: boolean }
+        dangling: { type: boolean, description: No real repo:tag name }
+        in_use: { type: boolean, description: containers > 0 }
+    ImageChange:
+      type: object
+      required: [deleted, untagged]
+      properties:
+        deleted: { type: integer, description: Layers deleted }
+        untagged: { type: integer, description: Names removed }
     Database:
       type: object
       required: [id, label, configured, reachable, status]

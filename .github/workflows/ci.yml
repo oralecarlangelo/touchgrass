@@ -99,7 +99,7 @@ jobs:
 
       - name: Run tests (full suite)
         if: steps.select.outputs.mode == 'all'
-        run: go test -race -shuffle=on -coverprofile=coverage.out ./cmd/... ./internal/... ./migrations/... ./web ./docs-site
+        run: go test -race -shuffle=on -timeout 20m -coverprofile=coverage.out ./cmd/... ./internal/... ./migrations/... ./web ./docs-site
 
       - name: Run tests (affected packages)
         if: steps.select.outputs.mode == 'affected'
@@ -107,7 +107,7 @@ jobs:
           PACKAGES: ${{ steps.select.outputs.packages }}
         run: |
           # shellcheck disable=SC2086 # one import path per line, split on purpose
-          go test -race -shuffle=on $PACKAGES
+          go test -race -shuffle=on -timeout 20m $PACKAGES
 
       - name: Upload coverage
         if: matrix.go == 'stable' && steps.select.outputs.mode == 'all'

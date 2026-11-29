@@ -4,6 +4,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { fetchStorageUsage, fetchSystem, isUnauthorized, type StorageUsage, type SystemSnapshot } from '@/lib/api';
 import { formatBytes } from '@/lib/format';
 import { snapshotHeartbeat } from '@/lib/heartbeat.ts';
+import { storageUsageDetail } from '@/lib/storage-usage.ts';
 import HeartbeatStatus from './HeartbeatStatus.tsx';
 
 export default function StoragePanel({ revision, onUnauthorized }: { revision: number; onUnauthorized: () => void }) {
@@ -57,10 +58,7 @@ export default function StoragePanel({ revision, onUnauthorized }: { revision: n
           label="Docker disk accounting heartbeat"
           state={snapshotHeartbeat(usage.freshness)}
           observedAt={usage.freshness.observed_at}
-          detail={usage.freshness.last_error_category === 'collection_failed'
-            ? 'Docker accounting failed. Check daemon access and verify that Docker can report disk usage.'
-            : usage.freshness.stale && usage.freshness.observed_at === null ? 'Waiting for the first disk accounting sample.'
-              : usage.freshness.stale ? 'Showing the last accounting sample. Check the collector if the next sample is also late.' : undefined}
+          detail={storageUsageDetail(usage)}
           action={usage.freshness.last_error_category === 'collection_failed'
             ? <a href="#/fleet" className="inline-block underline underline-offset-4">Open Fleet</a> : null}
         />

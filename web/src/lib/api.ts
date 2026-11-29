@@ -1308,15 +1308,43 @@ export async function deleteUser(id: number): Promise<void> {
 export interface ImageView {
   id: string;
   repo_tags: string[];
+  repo_digests: string[];
   size_bytes: number;
   created_at: string;
   containers: number;
   dangling: boolean;
+  in_use: boolean;
+}
+
+export type ImageSort = 'created' | 'size' | 'name' | 'containers';
+export type ImageOrder = 'asc' | 'desc';
+export type ImageStatus = 'all' | 'in_use' | 'unused' | 'dangling';
+
+export interface ImageQuery {
+  page: number;
+  perPage: number;
+  q: string;
+  sort: ImageSort;
+  order: ImageOrder;
+  status: ImageStatus;
+}
+
+export interface ImageSummary {
+  count: number;
+  size_bytes: number;
+  in_use_count: number;
+  unused_count: number;
+  dangling_count: number;
+  dangling_bytes: number;
 }
 
 export interface ImagesResponse {
   images: ImageView[];
   freshness: ServiceFreshness;
+  total: number;
+  page: number;
+  per_page: number;
+  summary: ImageSummary;
 }
 
 export interface ImagePruneResult {
@@ -1324,9 +1352,68 @@ export interface ImagePruneResult {
   reclaimed_bytes: number;
 }
 
-export async function fetchImages(signal?: AbortSignal): Promise<ImagesResponse> {
-  const body = await request<ImagesResponse>('/api/docker/images', { signal });
-  return { images: body.images ?? [], freshness: body.freshness };
+export interface ImageDeleteResult {
+  deleted: string[] | number;
+  untagged: string[] | number;
+}
+
+const emptyImageSummary: ImageSummary = {
+  count: 0,
+  size_bytes: 0,
+  in_use_count: 0,
+  unused_count: 0,
+  dangling_count: 0,
+  dangling_bytes: 0,
+};
+
+export function imagesQueryString(query: ImageQuery): string {
+  const params = new URLSearchParams({
+    page: String(query.page),
+    per_page: String(query.perPage),
+    q: query.q,
+    sort: query.sort,
+    order: query.order,
+    status: query.status,
+  });
+  return params.toString();
+}
+
+export async function fetchImages(query: ImageQuery, signal?: AbortSignal): Promise<ImagesResponse> {
+  const body = await request<ImagesResponse>(`/api/docker/images?${imagesQueryString(query)}`, { signal });
+  const images = (body.images ?? []).map((image) => ({
+    ...image,
+    repo_tags: image.repo_tags ?? [],
+    repo_digests: image.repo_digests ?? [],
+    in_use: image.in_use ?? image.containers > 0,
+  }));
+  return {
+    images,
+    freshness: body.freshness,
+    total: body.total ?? images.length,
+    page: body.page ?? query.page,
+    per_page: body.per_page ?? query.perPage,
+    summary: body.summary ?? emptyImageSummary,
+  };
+}
+
+function imagePath(id: string): string {
+  return `/api/docker/images/${encodeURIComponent(id)}`;
+}
+
+export async function deleteImage(id: string): Promise<ImageDeleteResult> {
+  return request<ImageDeleteResult>(imagePath(id), { method: 'DELETE' });
+}
+
+export async function addImageTag(id: string, tag: string): Promise<void> {
+  await request<unknown>(`${imagePath(id)}/tags`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tag }),
+  });
+}
+
+export async function removeImageTag(id: string, tag: string): Promise<void> {
+  await request<unknown>(`${imagePath(id)}/tags?${new URLSearchParams({ tag }).toString()}`, { method: 'DELETE' });
 }
 
 export async function pruneImages(): Promise<ImagePruneResult> {
@@ -1847,7 +1934,12 @@ export interface StorageUsage {
  image_layers_bytes: number | null;
  entries: { id: string; name: string; kind: string; size_bytes: number | null; status: string }[];
  freshness: ServiceFreshness;
+ /** Parts not measured in the last collection; older servers omit it. */
+ missing?: StoragePart[] | null;
 }
+
+export type StoragePart = 'images' | 'containers' | 'volumes' | 'build_cache';
+
 export function fetchStorageUsage(signal?: AbortSignal): Promise<StorageUsage> {
  return request<StorageUsage>('/api/storage/usage', { signal });
 }
@@ -1863,8 +1955,22 @@ export function discoverBuckets(connection: StorageConnectionInput): Promise<{ b
 export function saveStorageConnection(connection: StorageConnectionInput): Promise<BucketConnection> {
   return request('/api/storage/connection', jsonBody(connection));
 }
-export function fetchObjects(bucket: string, prefix: string, after: string): Promise<ObjectPage> {
-  return request(`/api/storage/objects?${new URLSearchParams({ bucket, prefix, after })}`);
+// Rows per page the server accepts for a listing (validated server-side too).
+export const objectPageSizes = [50, 100, 250, 500, 1000] as const;
+export type ObjectPageSize = (typeof objectPageSizes)[number];
+export const defaultObjectPageSize: ObjectPageSize = 100;
+export function isObjectPageSize(value: number): value is ObjectPageSize {
+  return (objectPageSizes as readonly number[]).includes(value);
+}
+export function fetchObjects(
+  bucket: string,
+  prefix: string,
+  after: string,
+  limit: ObjectPageSize = defaultObjectPageSize,
+  signal?: AbortSignal,
+): Promise<ObjectPage> {
+  const query = new URLSearchParams({ bucket, prefix, after, limit: String(limit) });
+  return request(`/api/storage/objects?${query}`, { signal });
 }
 export function objectAction<T>(body: { action: string; bucket: string; key: string; filename?: string; confirmation?: string }): Promise<T> {
   return request('/api/storage/action', jsonBody(body));

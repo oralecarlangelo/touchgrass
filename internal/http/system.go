@@ -17,18 +17,31 @@ const maxHistoryHours = 168
 type imagesResponse struct {
 	Images    []model.ImageView         `json:"images"`
 	Freshness model.CollectionFreshness `json:"freshness"`
+	Total     int                       `json:"total"`
+	Page      int                       `json:"page"`
+	PerPage   int                       `json:"per_page"`
+	Summary   model.ImageSummary        `json:"summary"`
 }
 
-// handleDockerImages lists local daemon images, newest first.
+// handleDockerImages lists one filtered, sorted page of cached images.
 func (s *Server) handleDockerImages(w nethttp.ResponseWriter, r *nethttp.Request) {
-	images, err := s.system.Images(r.Context())
+	query, err := parseImageQuery(r.URL.Query())
 	if err != nil {
-		writeServiceError(w, s.logger, err, "failed to list images")
+		writeError(w, s.logger, err, err.Error(), "invalid_request", nethttp.StatusBadRequest)
 
 		return
 	}
 
-	writeJSON(w, s.logger, nethttp.StatusOK, imagesResponse{Images: images, Freshness: s.system.ImagesFreshness()})
+	page := s.system.ImagePage(query)
+
+	writeJSON(w, s.logger, nethttp.StatusOK, imagesResponse{
+		Images:    page.Images,
+		Freshness: s.system.ImagesFreshness(),
+		Total:     page.Total,
+		Page:      page.Page,
+		PerPage:   page.PerPage,
+		Summary:   page.Summary,
+	})
 }
 
 // handlePruneImages removes dangling images only.

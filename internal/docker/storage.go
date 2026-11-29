@@ -2,26 +2,154 @@ package docker
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"slices"
 	"strings"
 	"time"
 
+	cerrdefs "github.com/containerd/errdefs"
 	"github.com/docker/docker/api/types"
 	"github.com/oralecarlangelo/touchgrass/internal/model"
 )
 
-// StorageUsage queries the daemon on demand with a bounded deadline.
-func (c *Client) StorageUsage(ctx context.Context) (model.StorageUsage, error) {
-	usage, err := guardedCall(ctx, c.storageGuard, 45*time.Second,
-		func(callCtx context.Context) (types.DiskUsage, error) {
-			return c.cli.DiskUsage(callCtx, types.DiskUsageOptions{})
-		})
-	if err != nil {
-		return model.StorageUsage{}, fmt.Errorf("querying docker storage: %w", err)
+// Storage part names reported in StorageUsage.Missing and part errors.
+const (
+	StoragePartImages     = "images"
+	StoragePartContainers = "containers"
+	StoragePartVolumes    = "volumes"
+	StoragePartBuildCache = "build_cache"
+)
+
+// Storage error categories exposed through collection freshness.
+const (
+	StorageErrorTimeout          = "timeout"
+	StorageErrorPermissionDenied = "permission_denied"
+	StorageErrorCollectionFailed = "collection_failed"
+)
+
+// StoragePartTimeout bounds each per-part disk usage call, queueing included.
+// Four sequential parts stay well inside the five-minute minimum refresh.
+const StoragePartTimeout = 50 * time.Second
+
+type storagePart struct {
+	name   string
+	object types.DiskUsageObject
+}
+
+// Container sizes are the slowest part on busy hosts, so they run last and
+// cannot starve the cheaper parts of their budget.
+var storageParts = []storagePart{
+	{name: StoragePartImages, object: types.ImageObject},
+	{name: StoragePartVolumes, object: types.VolumeObject},
+	{name: StoragePartBuildCache, object: types.BuildCacheObject},
+	{name: StoragePartContainers, object: types.ContainerObject},
+}
+
+// StoragePartError records why one disk usage part was not collected.
+type StoragePartError struct {
+	Part     string
+	Duration time.Duration
+	Err      error
+}
+
+func (e *StoragePartError) Error() string {
+	return fmt.Sprintf("querying docker storage %s: %v", e.Part, e.Err)
+}
+
+func (e *StoragePartError) Unwrap() error { return e.Err }
+
+// Category classifies the failure for operators and the UI.
+func (e *StoragePartError) Category() string {
+	return StorageErrorCategory(e.Err)
+}
+
+// StorageErrorCategory maps an error to timeout, permission_denied or
+// collection_failed.
+func StorageErrorCategory(err error) string {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return StorageErrorTimeout
+	case cerrdefs.IsPermissionDenied(err), cerrdefs.IsUnauthorized(err), errors.Is(err, fs.ErrPermission):
+		return StorageErrorPermissionDenied
+	default:
+		return StorageErrorCollectionFailed
+	}
+}
+
+// StorageCollectionError lists every part that failed in one collection.
+type StorageCollectionError struct {
+	Parts []StoragePartError
+}
+
+func (e *StorageCollectionError) Error() string {
+	messages := make([]string, 0, len(e.Parts))
+	for i := range e.Parts {
+		messages = append(messages, e.Parts[i].Error())
 	}
 
-	return summarizeStorage(usage), nil
+	return strings.Join(messages, "; ")
+}
+
+type diskUsageAPI interface {
+	DiskUsage(ctx context.Context, options types.DiskUsageOptions) (types.DiskUsage, error)
+}
+
+// StorageUsage queries the daemon one part at a time, each with its own
+// deadline, so a slow part cannot discard the parts that succeeded. Missing
+// names the parts not collected; the error is a *StorageCollectionError.
+func (c *Client) StorageUsage(ctx context.Context) (model.StorageUsage, error) {
+	return collectStorageParts(ctx, c.storageGuard, c.cli, StoragePartTimeout)
+}
+
+func collectStorageParts(ctx context.Context, guard *requestGuard, api diskUsageAPI, timeout time.Duration) (model.StorageUsage, error) {
+	var (
+		combined types.DiskUsage
+		failures []StoragePartError
+	)
+
+	missing := []string{}
+	haveLayers := false
+
+	for _, part := range storageParts {
+		started := time.Now()
+
+		usage, err := guardedCall(ctx, guard, timeout,
+			func(callCtx context.Context) (types.DiskUsage, error) {
+				return api.DiskUsage(callCtx, types.DiskUsageOptions{Types: []types.DiskUsageObject{part.object}})
+			})
+		if err != nil {
+			failures = append(failures, StoragePartError{Part: part.name, Duration: time.Since(started), Err: err})
+			missing = append(missing, part.name)
+
+			continue
+		}
+
+		switch part.object {
+		case types.ImageObject:
+			combined.LayersSize = usage.LayersSize
+			haveLayers = true
+		case types.ContainerObject:
+			combined.Containers = usage.Containers
+		case types.VolumeObject:
+			combined.Volumes = usage.Volumes
+		case types.BuildCacheObject:
+			combined.BuildCache = usage.BuildCache
+		}
+	}
+
+	result := summarizeStorage(combined)
+	if !haveLayers {
+		result.ImageLayersBytes = nil
+	}
+
+	result.Missing = missing
+	if len(failures) > 0 {
+		return result, &StorageCollectionError{Parts: failures}
+	}
+
+	return result, nil
 }
 
 func knownSize(size int64) *int64 {

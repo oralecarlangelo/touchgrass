@@ -223,3 +223,30 @@ func TestStorageDownloadAudited(t *testing.T) {
 		t.Fatalf("storage audit records = %d, want intent and grant issuance", count)
 	}
 }
+
+func TestObjectListingPageSize(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		limit string
+		want  int
+	}{
+		{name: "unlisted size", limit: "&limit=75", want: nethttp.StatusBadRequest},
+		{name: "too large", limit: "&limit=100000", want: nethttp.StatusBadRequest},
+		{name: "not a number", limit: "&limit=all", want: nethttp.StatusBadRequest},
+		{name: "allowed size reaches connection check", limit: "&limit=250", want: nethttp.StatusServiceUnavailable},
+		{name: "default reaches connection check", limit: "", want: nethttp.StatusServiceUnavailable},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			server, _ := fullTestServer(t)
+
+			status, body := doRequest(t, server, nethttp.MethodGet, "/api/storage/objects?bucket=example-assets"+tt.limit, "")
+			if status != tt.want {
+				t.Fatalf("status = %d, want %d: %s", status, tt.want, body)
+			}
+		})
+	}
+}

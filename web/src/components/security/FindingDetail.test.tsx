@@ -16,6 +16,10 @@ describe('FindingDetail', () => {
   it('is keyboard reachable, explains correlation, and keeps viewers read-only', () => {
     const html = renderToStaticMarkup(<FindingDetail finding={finding} isAdmin={false} busy={false} onClose={() => undefined} onContainer={() => undefined} onAcknowledge={() => undefined} onResolve={() => undefined} onSuppress={() => undefined} />);
     expect(html).toContain('aria-label="Security finding detail"');
+    expect(html).toContain('What to check');
+    expect(html).toContain('Recorded evidence');
+    expect(html).toContain('Critical severity');
+    expect(html).toContain('correlation.added_executable_running');
     expect(html).toContain('diff.added_executable');
     expect(html).toContain('/tmp/update');
     expect(html).toContain('Read-only');
@@ -28,5 +32,23 @@ describe('FindingDetail', () => {
     expect(html).toContain('Resolve');
     expect(html).toContain('Suppress');
     expect(html).not.toContain('Kill container');
+  });
+
+  it('shows resolved status separately from the original severity and handles missing evidence', () => {
+    const html = renderToStaticMarkup(
+      <FindingDetail
+        finding={{ ...finding, status: 'resolved', evidence: {} }}
+        isAdmin={false}
+        busy={false}
+        onClose={() => undefined}
+        onContainer={() => undefined}
+        onAcknowledge={() => undefined}
+        onResolve={() => undefined}
+        onSuppress={() => undefined}
+      />,
+    );
+    expect(html).toContain('Critical severity');
+    expect(html).toContain('Resolved');
+    expect(html).toContain('No evidence details are available for this finding.');
   });
 });

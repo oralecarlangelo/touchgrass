@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import { fetchNotifications } from './api.ts';
 import { usePanelRead } from './use-panel-read.ts';
@@ -14,8 +14,10 @@ export function useNotificationPreview(
   onUnauthorized: () => void,
 ) {
   const limit = isDashboard ? 100 : notificationPreviewLimit;
+  const [readRevision, setReadRevision] = useState(0);
+  const onReadChange = useCallback(() => setReadRevision((value) => value + 1), []);
   const read = useCallback((signal: AbortSignal) => fetchNotifications('', limit, signal), [limit]);
-  const preview = usePanelRead(scope, canRead ? read : null, 0, onUnauthorized);
+  const preview = usePanelRead(scope, canRead ? read : null, readRevision, onUnauthorized);
   const { loading, retry } = preview;
 
   useEffect(() => {
@@ -31,7 +33,7 @@ export function useNotificationPreview(
     };
   }, [canRead, loading, retry]);
 
-  return preview;
+  return { ...preview, readRevision, onReadChange };
 }
 
 export type NotificationPreview = ReturnType<typeof useNotificationPreview>;

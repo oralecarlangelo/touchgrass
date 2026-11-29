@@ -1,5 +1,6 @@
-import { useCallback } from 'react';
-import { Bell } from 'lucide-react';
+import { useState } from 'react';
+import { ArrowRight, Bell, CheckCheck, Inbox, LoaderCircle, Rocket, ShieldAlert } from 'lucide-react';
+import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -13,6 +14,7 @@ import {
 import { isUnauthorized, markNotificationsRead } from '@/lib/api.ts';
 import { timeAgo } from '@/lib/format.ts';
 import { alertHref } from '@/lib/investigation.ts';
+import { notificationPresentation } from '@/lib/notification-presentation.ts';
 import { notificationPreviewLimit, type NotificationPreview } from '@/lib/use-notification-preview.ts';
 
 export default function NotificationBell({
@@ -28,20 +30,27 @@ export default function NotificationBell({
   onNavigate: () => void;
   onCloseAutoFocus: (event: Event) => void;
 }) {
-  const { data, error, loading, retry } = preview;
+  const { data, error, loading, retry, onReadChange } = preview;
+  const [marking, setMarking] = useState(false);
   const items = data?.notifications ?? [];
   const unread = data?.unread ?? 0;
 
-  const markAll = useCallback(async () => {
+  async function markAll() {
+    setMarking(true);
     try {
-      await markNotificationsRead('');
-      retry();
+      const { marked } = await markNotificationsRead('');
+      onReadChange();
+      toast.success(marked === 0 ? 'You’re all caught up.' : `Marked ${marked} ${marked === 1 ? 'notification' : 'notifications'} as read.`);
     } catch (err) {
       if (isUnauthorized(err)) {
         onUnauthorized();
+        return;
       }
+      toast.error('Couldn’t mark notifications as read. Try again.');
+    } finally {
+      setMarking(false);
     }
-  }, [onUnauthorized, retry]);
+  }
 
   return (
     <DropdownMenu>
@@ -52,7 +61,7 @@ export default function NotificationBell({
             {unread > 0 && (
               <span
                 aria-hidden
-                className="bg-destructive text-destructive-foreground absolute -top-2 -right-2 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-medium"
+                className="bg-primary text-primary-foreground absolute -top-2 -right-2 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-semibold tabular-nums"
               >
                 {unread > 9 ? '9+' : unread}
               </span>
@@ -60,37 +69,60 @@ export default function NotificationBell({
           </span>
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-80" onCloseAutoFocus={onCloseAutoFocus}>
-        <DropdownMenuLabel>Notifications</DropdownMenuLabel>
+      <DropdownMenuContent align="end" className="w-80 max-w-[calc(100vw-1rem)]" onCloseAutoFocus={onCloseAutoFocus}>
+        <DropdownMenuLabel className="flex items-center justify-between gap-2 px-3 py-2.5">
+          <span className="text-foreground text-sm font-semibold">Notifications</span>
+          {data !== null && <span className="text-muted-foreground text-xs tabular-nums">{unread} unread</span>}
+        </DropdownMenuLabel>
         <DropdownMenuSeparator />
         {items.length === 0 && (
-          <p className="text-muted-foreground px-2 py-4 text-center text-sm">
-            {error !== null ? 'Notifications unavailable.' : loading ? 'Loading notifications…' : 'No recent notifications.'}
-          </p>
+          <div role="status" className="text-muted-foreground flex flex-col items-center gap-2 px-3 py-5 text-center text-sm">
+            {loading ? <LoaderCircle aria-hidden className="size-5 animate-spin motion-reduce:animate-none" /> : <Inbox aria-hidden className="size-5" />}
+            {error !== null ? 'Couldn’t load notifications.' : loading ? 'Loading notifications…' : 'No recent notifications.'}
+          </div>
         )}
-        {items.slice(0, notificationPreviewLimit).map((item) => (
-          <DropdownMenuItem key={item.id} asChild className="items-start gap-2" onSelect={onNavigate}>
-            <a href={alertHref(item.id)}>
-              {!item.read_at && (
-                <span className="bg-primary mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full" aria-hidden />
-              )}
-              <span className="min-w-0">
-                <span className="block truncate text-sm font-medium">{item.title}</span>
-                <span className="text-muted-foreground block text-xs">
-                  {item.service_id} · {timeAgo(item.created_at)}
+        {items.slice(0, notificationPreviewLimit).map((item) => {
+          const { title, severity } = notificationPresentation(item);
+          const Icon = item.kind === 'security' ? ShieldAlert : item.kind === 'deploy' ? Rocket : Bell;
+          const isUnread = item.read_at === null;
+
+          return (
+            <DropdownMenuItem key={item.id} asChild className="items-start gap-2.5 px-3 py-2" onSelect={onNavigate}>
+              <a href={alertHref(item.id)}>
+                <span className={`flex size-8 shrink-0 items-center justify-center rounded-md ${severity === 'critical' ? 'bg-destructive/10 text-destructive' : 'bg-muted text-muted-foreground'}`}>
+                  <Icon aria-hidden />
                 </span>
-              </span>
-            </a>
-          </DropdownMenuItem>
-        ))}
+                <span className="min-w-0 flex-1">
+                  <span className={isUnread ? 'block truncate text-sm font-semibold' : 'block truncate text-sm font-medium'}>
+                    {title}
+                  </span>
+                  <span className="text-muted-foreground block truncate text-xs">
+                    {[item.service_id, timeAgo(item.created_at)].filter(Boolean).join(' · ')}
+                  </span>
+                  {severity === 'critical' && <span className="sr-only">Critical severity</span>}
+                </span>
+                {isUnread && (
+                  <>
+                    <span className="bg-primary mt-2 size-1.5 shrink-0 rounded-full" aria-hidden />
+                    <span className="sr-only">Unread</span>
+                  </>
+                )}
+              </a>
+            </DropdownMenuItem>
+          );
+        })}
         <DropdownMenuSeparator />
-        {unread > 0 && isAdmin && (
-          <DropdownMenuItem onSelect={() => void markAll()}>
-            Mark all read
+        {error !== null && items.length === 0 && (
+          <DropdownMenuItem className="px-3 py-2" onSelect={retry}>Retry loading</DropdownMenuItem>
+        )}
+        {(unread > 0 || marking) && isAdmin && (
+          <DropdownMenuItem className="gap-2 px-3 py-2" disabled={marking} onSelect={() => void markAll()}>
+            {marking ? <LoaderCircle aria-hidden className="animate-spin motion-reduce:animate-none" /> : <CheckCheck aria-hidden />}
+            {marking ? 'Marking as read…' : 'Mark all as read'}
           </DropdownMenuItem>
         )}
-        <DropdownMenuItem asChild className="justify-center text-sm font-medium" onSelect={onNavigate}>
-          <a href="#/notifications">View all</a>
+        <DropdownMenuItem asChild className="justify-between px-3 py-2 text-sm font-medium" onSelect={onNavigate}>
+          <a href="#/notifications">Open inbox <ArrowRight aria-hidden /></a>
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

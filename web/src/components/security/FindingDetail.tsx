@@ -1,4 +1,8 @@
 import { useMemo, useState } from 'react';
+import {
+  ArrowLeft, ArrowUpRight, Box, CircleCheck, CircleDot, ClipboardList,
+  Eye, EyeOff, Info, ListChecks, ShieldAlert, TriangleAlert,
+} from 'lucide-react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -13,8 +17,16 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import type { SecurityFinding } from '@/lib/api.ts';
+import { securityRuleLabel } from '@/lib/notification-presentation.ts';
 import { findingCollector, recommendedResponse, severityLabel } from '@/lib/security.ts';
 import { formatTime } from '@/lib/format.ts';
+
+const statusPresentation = {
+  open: { label: 'Open', icon: CircleDot, color: 'text-blue-700 dark:text-blue-300' },
+  acknowledged: { label: 'Acknowledged', icon: Eye, color: 'text-muted-foreground' },
+  resolved: { label: 'Resolved', icon: CircleCheck, color: 'text-emerald-700 dark:text-emerald-300' },
+  suppressed: { label: 'Suppressed', icon: EyeOff, color: 'text-muted-foreground' },
+};
 
 export default function FindingDetail({
   finding,
@@ -41,56 +53,85 @@ export default function FindingDetail({
   const evidence = useMemo(() => Object.entries(finding.evidence).sort(([a], [b]) => a.localeCompare(b)), [finding.evidence]);
   const canSuppress = reason.trim() !== '' && (expiryMode === 'non-expiring' || until !== '');
   const collector = findingCollector(finding);
+  const status = statusPresentation[finding.status];
+  const StatusIcon = status.icon;
+  const SeverityIcon = finding.severity === 'critical' ? ShieldAlert : finding.severity === 'high' ? TriangleAlert : Info;
+  const severityColor = finding.severity === 'high'
+    ? 'bg-amber-500/10 text-amber-800 dark:text-amber-300'
+    : '';
 
   return (
-    <section aria-label="Security finding detail" tabIndex={-1} className="space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <p className="text-muted-foreground text-xs uppercase tracking-wide">Finding #{finding.id} · episode {finding.episode}</p>
-          <h2 className="text-lg font-semibold tracking-tight">{finding.rule_id}</h2>
+    <section aria-label="Security finding detail" tabIndex={-1} className="space-y-5">
+      <div className="flex flex-col items-start gap-3">
+        <Button variant="ghost" size="sm" className="-ml-2.5" onClick={onClose}>
+          <ArrowLeft aria-hidden />
+          Back to findings
+        </Button>
+        <div className="min-w-0 space-y-2">
+          <p className="text-muted-foreground text-sm font-medium">Finding #{finding.id} · Episode {finding.episode}</p>
+          <h2 className="text-2xl font-semibold tracking-tight sm:text-3xl">{securityRuleLabel(finding.rule_id)}</h2>
+          <p className="text-muted-foreground break-all font-mono text-xs">{finding.rule_id}</p>
+          <div className="flex flex-wrap gap-2">
+            <Badge variant={finding.severity === 'critical' ? 'destructive' : 'secondary'} className={severityColor}>
+              <SeverityIcon aria-hidden />
+              {severityLabel(finding.severity)} severity
+            </Badge>
+            <Badge variant="outline" className={status.color}>
+              <StatusIcon aria-hidden />
+              {status.label}
+            </Badge>
+          </div>
         </div>
-        <Button variant="outline" onClick={onClose}>Back to findings</Button>
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <Card>
+        <Card className="min-w-0">
           <CardHeader>
-            <CardTitle className="flex flex-wrap items-center gap-2 text-base">
-              <Badge variant={finding.severity === 'critical' ? 'destructive' : 'secondary'}>
-                {severityLabel(finding.severity)} severity
-              </Badge>
-              <Badge variant="outline">{finding.status}</Badge>
+            <CardTitle className="flex items-center gap-2 text-base font-semibold">
+              <ListChecks className="text-muted-foreground size-4" aria-hidden />
+              What to check
             </CardTitle>
-            <CardDescription>{recommendedResponse(finding)}</CardDescription>
+            <CardDescription className="leading-relaxed">{recommendedResponse(finding)}</CardDescription>
           </CardHeader>
           <CardContent className="space-y-3 text-sm">
             {collector === null ? (
-              <button className="text-primary break-all text-left font-mono text-xs underline underline-offset-4" type="button" onClick={() => onContainer(finding.container_id)}>
-                Container {finding.container_id}
-              </button>
+              <Button
+                variant="outline"
+                className="h-auto max-w-full justify-start whitespace-normal py-1.5 text-left"
+                onClick={() => onContainer(finding.container_id)}
+              >
+                <Box aria-hidden />
+                <span className="break-all">Container <code className="text-xs">{finding.container_id}</code></span>
+                <ArrowUpRight className="size-3" aria-hidden />
+              </Button>
             ) : <p className="font-medium">{collector}</p>}
-            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2">
-              <dt className="text-muted-foreground">Category</dt><dd>{finding.category}</dd>
-              <dt className="text-muted-foreground">Confidence</dt><dd>{finding.confidence}</dd>
+            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2">
+              <dt className="text-muted-foreground">Category</dt><dd className="capitalize">{finding.category}</dd>
+              <dt className="text-muted-foreground">Confidence</dt><dd className="capitalize">{finding.confidence}</dd>
               <dt className="text-muted-foreground">First seen</dt><dd>{formatTime(finding.opened_at)}</dd>
               <dt className="text-muted-foreground">Last seen</dt><dd>{formatTime(finding.last_seen_at)}</dd>
-              <dt className="text-muted-foreground">Occurrences</dt><dd>{finding.occurrence_count}</dd>
+              <dt className="text-muted-foreground">Occurrences</dt><dd className="font-medium tabular-nums">{finding.occurrence_count.toLocaleString()}</dd>
               <dt className="text-muted-foreground">Fingerprint</dt><dd className="break-all font-mono text-xs">{finding.fingerprint}</dd>
             </dl>
           </CardContent>
         </Card>
 
-        <Card>
-          <CardHeader><CardTitle className="text-base">Bounded evidence</CardTitle></CardHeader>
+        <Card className="min-w-0">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base font-semibold">
+              <ClipboardList className="text-muted-foreground size-4" aria-hidden />
+              Recorded evidence
+            </CardTitle>
+          </CardHeader>
           <CardContent>
             {evidence.length === 0 ? (
-              <p className="text-muted-foreground text-sm">No evidence metadata was retained.</p>
+              <p className="text-muted-foreground text-sm">No evidence details are available for this finding.</p>
             ) : (
               <dl className="space-y-2">
                 {evidence.map(([key, value]) => (
-                  <div key={key} className="rounded-md border p-2">
-                    <dt className="text-muted-foreground text-xs">{key.replace(/_/g, ' ')}</dt>
-                    <dd className="break-all font-mono text-xs">{value || 'n/a'}</dd>
+                  <div key={key} className="bg-muted/30 rounded-md border px-3 py-2">
+                    <dt className="text-muted-foreground text-xs font-medium first-letter:uppercase">{key.replace(/_/g, ' ')}</dt>
+                    <dd className="mt-0.5 break-all font-mono text-sm">{value || 'Unavailable'}</dd>
                   </div>
                 ))}
               </dl>
@@ -102,8 +143,8 @@ export default function FindingDetail({
       {isAdmin ? (
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">Operator workflow</CardTitle>
-            <CardDescription>These actions record your authenticated username in the audit trail. They do not contain or stop a container.</CardDescription>
+            <CardTitle className="text-base font-semibold">Finding actions</CardTitle>
+            <CardDescription>These actions only update the finding and record your username in the audit log.</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="flex flex-wrap gap-2">
@@ -113,7 +154,7 @@ export default function FindingDetail({
             <div className="grid gap-3 md:grid-cols-3">
               <div className="space-y-1.5 md:col-span-3">
                 <Label htmlFor="suppression-reason">Suppression reason</Label>
-                <Input id="suppression-reason" value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Why is this safe to suppress?" />
+                <Input id="suppression-reason" value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Explain why this finding can be suppressed" />
               </div>
               <div className="space-y-1.5">
                 <Label>Duration</Label>

@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -137,8 +138,26 @@ func newClient(cfg Config) (*Client, error) {
 		return nil, fmt.Errorf("creating object storage client: %w", err)
 	}
 
-	return &Client{api: api, buckets: cfg.Buckets, writable: cfg.Writable, httpClient: &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+	return &Client{api: api, buckets: cfg.Buckets, writable: cfg.Writable, httpClient: newListingHTTPClient()}, nil
 }
+
+// newListingHTTPClient keeps a small pool of idle connections to the storage
+// endpoint so repeated folder listings reuse one TCP/TLS connection. The
+// overall timeout stays bounded and redirects are never followed.
+func newListingHTTPClient() *http.Client {
+	transport, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return &http.Client{Timeout: 5 * time.Second, CheckRedirect: refuseRedirect}
+	}
+
+	pooled := transport.Clone()
+	pooled.MaxIdleConnsPerHost = 8
+	pooled.IdleConnTimeout = 90 * time.Second
+
+	return &http.Client{Timeout: 5 * time.Second, Transport: pooled, CheckRedirect: refuseRedirect}
+}
+
+func refuseRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 // ValidateConfig checks the connection shape without making a network call.
 func ValidateConfig(cfg Config, requireBuckets bool) error {
@@ -205,7 +224,7 @@ func CheckBuckets(ctx context.Context, cfg Config) error {
 	}
 
 	for _, bucket := range cfg.Buckets {
-		if _, err := client.List(ctx, bucket, "", ""); err != nil {
+		if _, err := client.List(ctx, bucket, ListOptions{}); err != nil {
 			return errors.New("bucket access unavailable")
 		}
 	}
@@ -234,6 +253,37 @@ type Object struct {
 	Folder   bool      `json:"folder"`
 }
 
+// DefaultPageSize is the listing size used when the caller does not choose one.
+const DefaultPageSize = 100
+
+// PageSizes are the only listing sizes a caller may request.
+var PageSizes = []int{50, 100, 250, 500, 1000}
+
+// ErrInvalidPageSize reports a listing size outside PageSizes.
+var ErrInvalidPageSize = errors.New("page size must be 50, 100, 250, 500 or 1000")
+
+// ParsePageSize validates an optional page size query value; empty means the default.
+func ParsePageSize(raw string) (int, error) {
+	if raw == "" {
+		return DefaultPageSize, nil
+	}
+
+	for _, size := range PageSizes {
+		if raw == strconv.Itoa(size) {
+			return size, nil
+		}
+	}
+
+	return 0, ErrInvalidPageSize
+}
+
+// ListOptions selects one listing page. A zero Limit means DefaultPageSize.
+type ListOptions struct {
+	Prefix string
+	After  string
+	Limit  int
+}
+
 // Page contains one bounded listing. Prefix search is performed server-side.
 type Page struct {
 	Objects []Object `json:"objects"`
@@ -241,18 +291,32 @@ type Page struct {
 }
 
 // List returns a single S3 page with its opaque continuation token.
-func (c *Client) List(ctx context.Context, bucket, prefix, after string) (Page, error) {
+func (c *Client) List(ctx context.Context, bucket string, options ListOptions) (Page, error) {
 	page := Page{Objects: []Object{}}
 	if !c.Allowed(bucket) {
 		return page, errors.New("bucket not allowed")
 	}
 
+	limit := options.Limit
+	if limit == 0 {
+		limit = DefaultPageSize
+	}
+
+	if !slices.Contains(PageSizes, limit) {
+		return page, ErrInvalidPageSize
+	}
+
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
-	query := url.Values{"list-type": {"2"}, "max-keys": {"100"}, "delimiter": {"/"}, "prefix": {prefix}}
-	if after != "" {
-		query.Set("continuation-token", after)
+	query := url.Values{
+		"list-type": {"2"},
+		"max-keys":  {strconv.Itoa(limit)},
+		"delimiter": {"/"},
+		"prefix":    {options.Prefix},
+	}
+	if options.After != "" {
+		query.Set("continuation-token", options.After)
 	}
 
 	signed, err := c.api.Presign(ctx, http.MethodGet, bucket, "", time.Minute, query)
@@ -271,6 +335,11 @@ func (c *Client) List(ctx context.Context, bucket, prefix, after string) (Page, 
 	}
 
 	defer func() {
+		// Drain a bounded remainder so the connection returns to the pool.
+		if _, drainErr := io.Copy(io.Discard, io.LimitReader(response.Body, 64*1024)); drainErr != nil {
+			cancel()
+		}
+
 		if closeErr := response.Body.Close(); closeErr != nil {
 			cancel()
 		}
@@ -281,16 +350,19 @@ func (c *Client) List(ctx context.Context, bucket, prefix, after string) (Page, 
 	}
 
 	var result minio.ListBucketV2Result
-	if err := xml.NewDecoder(io.LimitReader(response.Body, 1024*1024)).Decode(&result); err != nil {
+	if err := xml.NewDecoder(io.LimitReader(response.Body, maxListingBytes(limit))).Decode(&result); err != nil {
 		return page, errors.New("invalid bucket listing response")
 	}
 
-	return objectPage(result)
+	return objectPage(result, limit)
 }
 
-func objectPage(result minio.ListBucketV2Result) (Page, error) {
+// maxListingBytes bounds the XML body: 1 MiB per 100 entries, as before.
+func maxListingBytes(limit int) int64 { return int64(limit) * 1024 * 1024 / DefaultPageSize }
+
+func objectPage(result minio.ListBucketV2Result, limit int) (Page, error) {
 	page := Page{Objects: []Object{}}
-	if len(result.Contents)+len(result.CommonPrefixes) > 100 {
+	if len(result.Contents)+len(result.CommonPrefixes) > limit {
 		return page, errors.New("storage returned an oversized page")
 	}
 

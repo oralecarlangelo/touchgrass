@@ -1,42 +1,36 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
+import { Card, CardContent } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
 import ErrorState from './ErrorState.tsx';
 import StoragePanel from './StoragePanel';
 import HeartbeatStatus from './HeartbeatStatus.tsx';
 import ScreenErrorBoundary from './ScreenErrorBoundary.tsx';
+import AddTagDialog from './images/AddTagDialog.tsx';
+import DeleteImageDialog from './images/DeleteImageDialog.tsx';
+import ImageDetailsDialog from './images/ImageDetailsDialog.tsx';
+import ImageSummaryCards from './images/ImageSummaryCards.tsx';
+import ImageTable from './images/ImageTable.tsx';
+import ImagesPager from './images/ImagesPager.tsx';
+import ImagesToolbar from './images/ImagesToolbar.tsx';
+import PruneLeftoverDialog, { leftoverExplanation } from './images/PruneLeftoverDialog.tsx';
+import RemoveTagDialog from './images/RemoveTagDialog.tsx';
+import type { ImageActionHandler, ImageActionKind } from './images/ImageRow.tsx';
+import { nextImageQuery, parseImageQuery, writeImageQuery } from './images/image-query.ts';
+import { useImagesPage } from './images/use-images-page.ts';
 import { snapshotHeartbeat } from '@/lib/heartbeat.ts';
-import { LatestRequest } from '@/lib/latest-request.ts';
-import {
-  fetchImages,
-  isUnauthorized,
-  pruneImages,
-  type ImageView,
-  type ServiceFreshness,
-} from '@/lib/api.ts';
-import { formatBytes, formatTime, shortId } from '@/lib/format.ts';
+import type { ImageQuery, ImageSort, ImageView } from '@/lib/api.ts';
+import { useLocationHash } from '@/lib/use-location-hash.ts';
 
 const BucketManager = lazy(() => import('./BucketManager.tsx'));
+
+interface OpenAction {
+  kind: ImageActionKind;
+  image: ImageView;
+  returnTo: HTMLElement | null;
+}
 
 export default function ImagesScreen({
   onUnauthorized,
@@ -45,74 +39,59 @@ export default function ImagesScreen({
   onUnauthorized: () => void;
   isAdmin: boolean;
 }) {
+  const hash = useLocationHash('images');
+  const query = useMemo(() => parseImageQuery(hash ?? ''), [hash]);
   const [bucketsOpen, setBucketsOpen] = useState(false);
-  const [images, setImages] = useState<ImageView[] | null>(null);
-  const [freshness, setFreshness] = useState<ServiceFreshness | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [confirmOpen, setConfirmOpen] = useState(false);
-  const [pruning, setPruning] = useState(false);
+  const [action, setAction] = useState<OpenAction | null>(null);
+  const [actionOpen, setActionOpen] = useState(false);
+  const [pruneOpen, setPruneOpen] = useState(false);
   const [revision, setRevision] = useState(0);
-  const request = useRef(new LatestRequest<void>()).current;
+  const dialogOpen = useRef(false);
+  dialogOpen.current = actionOpen || pruneOpen;
 
-  const load = useCallback(() => request.run(async (signal) => {
-    setError(null);
+  const { data, loading, error, reload } = useImagesPage(query, onUnauthorized, () => dialogOpen.current);
 
-    try {
-      const result = await fetchImages(signal);
-      if (signal.aborted) return;
-      setImages(result.images);
-      setFreshness(result.freshness);
-    } catch (err) {
-      if (signal.aborted) return;
-      if (isUnauthorized(err)) {
-        onUnauthorized();
-        return;
-      }
+  const queryRef = useRef(query);
+  queryRef.current = query;
+  const change = useCallback((next: Partial<ImageQuery>, mode: 'push' | 'replace' = 'push') => {
+    writeImageQuery(nextImageQuery(queryRef.current, next), mode);
+  }, []);
 
-      setError(err instanceof Error ? err.message : String(err));
-    }
-  }), [onUnauthorized, request]);
+  const onSort = useCallback((column: ImageSort) => {
+    const current = queryRef.current;
+    const order = current.sort === column
+      ? (current.order === 'asc' ? 'desc' : 'asc')
+      : (column === 'name' ? 'asc' : 'desc');
+    change({ sort: column, order });
+  }, [change]);
 
-  useEffect(() => {
-    const refresh = () => { if (!document.hidden) void load(); };
-    refresh();
-    const timer = window.setInterval(refresh, 30_000);
-    document.addEventListener('visibilitychange', refresh);
-    return () => {
-      request.cancel();
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', refresh);
-    };
-  }, [load, request]);
+  const onAction = useCallback<ImageActionHandler>((kind, image, returnTo) => {
+    setAction({ kind, image, returnTo });
+    setActionOpen(true);
+  }, []);
 
-  async function handlePrune(): Promise<void> {
-    setPruning(true);
+  const returnFocus = useCallback(() => { action?.returnTo?.focus(); }, [action]);
 
-    try {
-      const result = await pruneImages();
-      toast.success(
-        `Pruned ${result.deleted} image${result.deleted === 1 ? '' : 's'}, reclaimed ${formatBytes(result.reclaimed_bytes)}.`,
-      );
-      setConfirmOpen(false);
-      setRevision(value => value + 1);
-      request.cancel();
-      await load();
-    } catch (err) {
-      if (isUnauthorized(err)) {
-        onUnauthorized();
-        return;
-      }
-
-      toast.error(err instanceof Error ? err.message : String(err));
-    } finally {
-      setPruning(false);
+  async function finish(message: string): Promise<void> {
+    toast.success(message);
+    setActionOpen(false);
+    setPruneOpen(false);
+    setRevision((value) => value + 1);
+    const result = await reload();
+    if (result !== null && result.images.length === 0 && queryRef.current.page > 1) {
+      change({ page: queryRef.current.page - 1 }, 'replace');
     }
   }
 
-  const totalBytes = (images ?? []).reduce((sum, image) => sum + image.size_bytes, 0);
-  const dangling = (images ?? []).filter((image) => image.dangling && image.containers === 0);
-  const reclaimableBytes = dangling.reduce((sum, image) => sum + image.size_bytes, 0);
+  const summary = data?.summary ?? null;
+  const freshness = data?.freshness ?? null;
   const hasSample = freshness?.observed_at != null;
+  const images = data?.images ?? null;
+  const dialogProps = {
+    onDone: (message: string) => void finish(message),
+    onUnauthorized,
+    returnFocus,
+  };
 
   return (
     <div className="space-y-4">
@@ -123,10 +102,11 @@ export default function ImagesScreen({
             variant="destructive"
             size="sm"
             className="ml-auto"
-            disabled={images === null || dangling.length === 0}
-            onClick={() => setConfirmOpen(true)}
+            title={leftoverExplanation}
+            disabled={summary === null || summary.dangling_count === 0}
+            onClick={() => setPruneOpen(true)}
           >
-            Prune dangling ({dangling.length})
+            Clear leftovers ({summary?.dangling_count ?? 0})
           </Button>
         )}
       </div>
@@ -139,120 +119,56 @@ export default function ImagesScreen({
           state={snapshotHeartbeat(freshness)}
           observedAt={freshness.observed_at}
           detail={freshness.last_error_category === 'collection_failed'
-            ? 'The Docker image list could not be collected. Check daemon access.'
-            : freshness.stale ? 'The image collector is waiting for its next sample.' : undefined}
+            ? 'The image list could not be read from Docker. Check that Docker is running.'
+            : freshness.stale ? 'Waiting for the next check of the image list.' : undefined}
           action={freshness.stale ? (
-            <Button size="sm" variant="outline" onClick={() => void load()}>Refresh images</Button>
+            <Button size="sm" variant="outline" onClick={() => void reload()}>Refresh images</Button>
           ) : null}
         />
       )}
-      {error !== null && <ErrorState title="Couldn't load images" message={error} onRetry={() => void load()} />}
-      <p className="text-muted-foreground text-sm">Image sizes include shared layers. Totals below are logical estimates, not physical disk usage or guaranteed reclaimable space.</p>
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium">Images</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {images === null ? (
-              <Skeleton className="h-8 w-16" />
-            ) : (
-              <p className="text-2xl font-semibold">{hasSample ? images.length : '—'}</p>
-            )}
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium">Total size</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {images === null ? (
-              <Skeleton className="h-8 w-24" />
-            ) : (
-              <p className="text-2xl font-semibold">{hasSample ? formatBytes(totalBytes) : '—'}</p>
-            )}
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium">Dangling</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {images === null ? (
-              <Skeleton className="h-8 w-16" />
-            ) : (
-              <p className="text-2xl font-semibold">{hasSample ? dangling.length : '—'}</p>
-            )}
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium">Dangling size estimate</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {images === null ? (
-              <Skeleton className="h-8 w-24" />
-            ) : (
-              <p className="text-2xl font-semibold">{hasSample ? formatBytes(reclaimableBytes) : '—'}</p>
-            )}
-          </CardContent>
-        </Card>
-      </div>
+      {error !== null && <ErrorState title="Couldn't load images" message={error} onRetry={() => void reload()} />}
+      <ImageSummaryCards summary={summary} hasSample={hasSample} />
+      <p className="text-muted-foreground text-sm">{leftoverExplanation} Sizes are estimates; images share parts, so deleting one may free less space.</p>
 
       <Card>
-        <CardContent className="pt-4">
+        <CardContent className="space-y-3 pt-4">
+          <ImagesToolbar
+            search={query.q}
+            status={query.status}
+            onSearch={(q) => change({ q }, 'replace')}
+            onStatus={(status) => change({ status })}
+          />
           {images === null ? (
-            <div className="space-y-2" aria-label="Loading images">
+            <div className="space-y-2" aria-label="Loading images" role="status">
+              <Skeleton className="h-10 w-full" />
               <Skeleton className="h-10 w-full" />
               <Skeleton className="h-10 w-full" />
             </div>
           ) : images.length === 0 ? (
             <p className="text-muted-foreground py-6 text-center text-sm">
-              {hasSample ? 'No images reported by the daemon.' : 'No image inventory has been collected yet.'}
+              {!hasSample ? 'No image list has been collected yet.'
+                : query.q !== '' || query.status !== 'all' ? 'No images match. Try a different search or filter.'
+                  : 'There are no images on this server.'}
             </p>
           ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Repository:tag</TableHead>
-                  <TableHead>ID</TableHead>
-                  <TableHead className="text-right">Size</TableHead>
-                  <TableHead className="text-right">Containers</TableHead>
-                  <TableHead>Created</TableHead>
-                  <TableHead>Status</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {images.map((image) => (
-                  <TableRow key={image.id}>
-                    <TableCell className="font-mono text-xs">
-                      {image.repo_tags.length === 0 ? (
-                        <span className="text-muted-foreground">&lt;none&gt;</span>
-                      ) : (
-                        image.repo_tags.join(', ')
-                      )}
-                    </TableCell>
-                    <TableCell className="font-mono text-xs">{shortId(image.id)}</TableCell>
-                    <TableCell className="text-right font-mono">
-                      {formatBytes(image.size_bytes)}
-                    </TableCell>
-                    <TableCell className="text-right font-mono">{image.containers}</TableCell>
-                    <TableCell className="text-muted-foreground text-xs">
-                      {formatTime(image.created_at)}
-                    </TableCell>
-                    <TableCell>
-                      {image.dangling ? (
-                        <Badge variant="secondary">dangling</Badge>
-                      ) : image.containers > 0 ? (
-                        <Badge variant="default">in use</Badge>
-                      ) : (
-                        <Badge variant="outline">unused</Badge>
-                      )}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+            <ImageTable
+              images={images}
+              sort={query.sort}
+              order={query.order}
+              onSort={onSort}
+              isAdmin={isAdmin}
+              onAction={onAction}
+              busy={loading}
+            />
+          )}
+          {data !== null && (
+            <ImagesPager
+              page={query.page}
+              perPage={query.perPage}
+              total={data.total}
+              onPage={(page) => change({ page })}
+              onPerPage={(perPage) => change({ perPage })}
+            />
           )}
         </CardContent>
       </Card>
@@ -270,26 +186,27 @@ export default function ImagesScreen({
         </details>
       )}
 
-      <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Prune dangling images?</DialogTitle>
-            <DialogDescription>
-              Removes {dangling.length} dangling image{dangling.length === 1 ? '' : 's'} that no
-              container references — {formatBytes(reclaimableBytes)} logical size. Actual reclaimed space may be lower because layers are shared. Tagged
-              images are left alone. This can&apos;t be undone.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setConfirmOpen(false)}>
-              Cancel
-            </Button>
-            <Button variant="destructive" onClick={() => void handlePrune()} disabled={pruning}>
-              {pruning ? 'Pruning…' : 'Prune images'}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <ImageDetailsDialog
+        image={action?.image ?? null}
+        open={actionOpen && action?.kind === 'details'}
+        onOpenChange={setActionOpen}
+        returnFocus={returnFocus}
+      />
+      {isAdmin && (
+        <>
+          <DeleteImageDialog image={action?.image ?? null} open={actionOpen && action?.kind === 'delete'} onOpenChange={setActionOpen} {...dialogProps} />
+          <AddTagDialog image={action?.image ?? null} open={actionOpen && action?.kind === 'add-tag'} onOpenChange={setActionOpen} {...dialogProps} />
+          <RemoveTagDialog image={action?.image ?? null} open={actionOpen && action?.kind === 'remove-tag'} onOpenChange={setActionOpen} {...dialogProps} />
+          <PruneLeftoverDialog
+            count={summary?.dangling_count ?? 0}
+            bytes={summary?.dangling_bytes ?? 0}
+            open={pruneOpen}
+            onOpenChange={setPruneOpen}
+            {...dialogProps}
+            returnFocus={undefined}
+          />
+        </>
+      )}
     </div>
   );
 }

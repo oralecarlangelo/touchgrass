@@ -64,8 +64,16 @@ export function nextImageQuery(current: ImageQuery, change: Partial<ImageQuery>)
 // writeImageQuery records the view in the address bar. Typing replaces the
 // entry; other changes push one so back and forward step through views.
 export function writeImageQuery(query: ImageQuery, mode: 'push' | 'replace'): void {
-  const next = imageQueryHash(query);
-  if (window.location.hash === next) return;
+  // The file browser lower on the page keeps its own `files_` keys here.
+  const current = window.location.hash;
+  const mark = current.indexOf('?');
+  const kept = new URLSearchParams();
+  new URLSearchParams(mark === -1 ? '' : current.slice(mark + 1)).forEach((value, key) => {
+    if (key.startsWith('files_')) kept.append(key, value);
+  });
+  const base = imageQueryHash(query);
+  const next = kept.size === 0 ? base : `${base}${base.includes('?') ? '&' : '?'}${kept.toString()}`;
+  if (current === next) return;
   if (mode === 'push') window.history.pushState(null, '', next);
   else window.history.replaceState(null, '', next);
   window.dispatchEvent(new Event(hashUpdatedEvent));

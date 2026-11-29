@@ -1308,15 +1308,43 @@ export async function deleteUser(id: number): Promise<void> {
 export interface ImageView {
   id: string;
   repo_tags: string[];
+  repo_digests: string[];
   size_bytes: number;
   created_at: string;
   containers: number;
   dangling: boolean;
+  in_use: boolean;
+}
+
+export type ImageSort = 'created' | 'size' | 'name' | 'containers';
+export type ImageOrder = 'asc' | 'desc';
+export type ImageStatus = 'all' | 'in_use' | 'unused' | 'dangling';
+
+export interface ImageQuery {
+  page: number;
+  perPage: number;
+  q: string;
+  sort: ImageSort;
+  order: ImageOrder;
+  status: ImageStatus;
+}
+
+export interface ImageSummary {
+  count: number;
+  size_bytes: number;
+  in_use_count: number;
+  unused_count: number;
+  dangling_count: number;
+  dangling_bytes: number;
 }
 
 export interface ImagesResponse {
   images: ImageView[];
   freshness: ServiceFreshness;
+  total: number;
+  page: number;
+  per_page: number;
+  summary: ImageSummary;
 }
 
 export interface ImagePruneResult {
@@ -1324,9 +1352,68 @@ export interface ImagePruneResult {
   reclaimed_bytes: number;
 }
 
-export async function fetchImages(signal?: AbortSignal): Promise<ImagesResponse> {
-  const body = await request<ImagesResponse>('/api/docker/images', { signal });
-  return { images: body.images ?? [], freshness: body.freshness };
+export interface ImageDeleteResult {
+  deleted: string[] | number;
+  untagged: string[] | number;
+}
+
+const emptyImageSummary: ImageSummary = {
+  count: 0,
+  size_bytes: 0,
+  in_use_count: 0,
+  unused_count: 0,
+  dangling_count: 0,
+  dangling_bytes: 0,
+};
+
+export function imagesQueryString(query: ImageQuery): string {
+  const params = new URLSearchParams({
+    page: String(query.page),
+    per_page: String(query.perPage),
+    q: query.q,
+    sort: query.sort,
+    order: query.order,
+    status: query.status,
+  });
+  return params.toString();
+}
+
+export async function fetchImages(query: ImageQuery, signal?: AbortSignal): Promise<ImagesResponse> {
+  const body = await request<ImagesResponse>(`/api/docker/images?${imagesQueryString(query)}`, { signal });
+  const images = (body.images ?? []).map((image) => ({
+    ...image,
+    repo_tags: image.repo_tags ?? [],
+    repo_digests: image.repo_digests ?? [],
+    in_use: image.in_use ?? image.containers > 0,
+  }));
+  return {
+    images,
+    freshness: body.freshness,
+    total: body.total ?? images.length,
+    page: body.page ?? query.page,
+    per_page: body.per_page ?? query.perPage,
+    summary: body.summary ?? emptyImageSummary,
+  };
+}
+
+function imagePath(id: string): string {
+  return `/api/docker/images/${encodeURIComponent(id)}`;
+}
+
+export async function deleteImage(id: string): Promise<ImageDeleteResult> {
+  return request<ImageDeleteResult>(imagePath(id), { method: 'DELETE' });
+}
+
+export async function addImageTag(id: string, tag: string): Promise<void> {
+  await request<unknown>(`${imagePath(id)}/tags`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tag }),
+  });
+}
+
+export async function removeImageTag(id: string, tag: string): Promise<void> {
+  await request<unknown>(`${imagePath(id)}/tags?${new URLSearchParams({ tag }).toString()}`, { method: 'DELETE' });
 }
 
 export async function pruneImages(): Promise<ImagePruneResult> {

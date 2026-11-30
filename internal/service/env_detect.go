@@ -106,10 +106,12 @@ func (o *Onboarding) composeEnvCandidates(ctx context.Context, def model.Service
 	vars := readDotEnvVars(filepath.Join(def.ComposeDir, ".env"))
 	candidates := []EnvCandidate{}
 	seen := map[string]bool{}
+	unreadable := false
 
 	for _, file := range files {
 		data, err := readBounded(file)
 		if err != nil {
+			unreadable = true
 			warnings = append(warnings, fmt.Sprintf("cannot read compose file %s: %v", file, rootCause(err)))
 
 			continue
@@ -137,9 +139,19 @@ func (o *Onboarding) composeEnvCandidates(ctx context.Context, def model.Service
 		}
 	}
 
+	// The project .env is only a fallback when every compose file was read
+	// and none names an env_file: with an unreadable compose file the real
+	// env_file is unknown, and the project .env (compose variables, not the
+	// containers' environment) would be a confident wrong answer.
+	if len(candidates) == 0 && unreadable {
+		warnings = append(warnings, "the env_file is unknown because a compose file is unreadable; pass its path")
+
+		return candidates, warnings
+	}
+
 	if len(candidates) == 0 && def.ComposeDir != "" {
 		dotEnv := inspectEnvCandidate(filepath.Join(def.ComposeDir, ".env"), envSourceDotEnv)
-		if dotEnv.Exists {
+		if dotEnv.Readable {
 			candidates = append(candidates, dotEnv)
 		}
 	}

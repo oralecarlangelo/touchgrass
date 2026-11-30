@@ -198,3 +198,33 @@ func TestDetectEnvNothingFound(t *testing.T) {
 		t.Errorf("detection = %+v, want no suggestion and a warning", got)
 	}
 }
+
+func TestDetectEnvUnreadableComposeDoesNotGuess(t *testing.T) {
+	t.Parallel()
+
+	if os.Geteuid() == 0 {
+		t.Skip("root can read any file")
+	}
+
+	onboarding, id, dir := detectFixture(t, map[string]string{
+		"compose.yaml": "services:\n  web:\n    env_file: /etc/real/env\n",
+		".env":         "ENV_FILE=/etc/real/env\n",
+	}, stubLister{})
+
+	if err := os.Chmod(filepath.Join(dir, "compose.yaml"), 0o000); err != nil {
+		t.Fatalf("Chmod() error = %v", err)
+	}
+
+	got, err := onboarding.DetectEnv(context.Background(), id, "")
+	if err != nil {
+		t.Fatalf("DetectEnv() error = %v", err)
+	}
+
+	if len(got.Candidates) != 0 || got.Suggested != nil {
+		t.Errorf("detection = %+v, want no candidate rather than the project .env", got)
+	}
+
+	if !strings.Contains(strings.Join(got.Warnings, "\n"), "pass its path") {
+		t.Errorf("warnings = %q, want a pass-its-path hint", got.Warnings)
+	}
+}

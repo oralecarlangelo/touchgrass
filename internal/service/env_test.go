@@ -27,7 +27,7 @@ const (
 	testEnvRestart    = "restart env-svc"
 	testEnvInvalidKey = "INVALID env-svc:DB_URL: missing"
 	testEnvAPIKey     = "API_KEY"
-	testEnvOldFile    = "OLD=1\n"
+	testEnvOldFile    = "# previous file without keys\n"
 )
 
 // scriptedHost runs file operations for real inside a temp dir and scripts
@@ -51,6 +51,8 @@ func (h *scriptedHost) Output(_ context.Context, command string, _ []string, _ b
 	defer h.mutex.Unlock()
 
 	h.commands = append(h.commands, command)
+	h.envs = append(h.envs, nil)
+	h.inputs = append(h.inputs, nil)
 
 	if h.output == nil {
 		return nil, errors.New("no scripted output")

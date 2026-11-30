@@ -85,7 +85,7 @@ and dropped records.
 - `GET /api/onboarding/suggest?container=<name>&probe=false` and `POST /api/services` —
   promotion draft and creation.
 
-Shapes and bounds are in the [REST API reference](/api/).
+Shapes and bounds are in the [REST API reference](./api/index.html){target="_self"}.
 
 ## Limits and operating boundary
 

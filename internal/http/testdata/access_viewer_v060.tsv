@@ -26,6 +26,8 @@ DELETE /api/users/{id}	403	403	403
 GET /api/services	reach	reach	403
 POST /api/services	403	403	403
 DELETE /api/services/{id}	403	403	403
+GET /api/services/{id}/config	403	403	403
+PUT /api/services/{id}/config	403	403	403
 GET /api/onboarding/suggest	403	403	403
 GET /api/services/{id}/metrics	reach	reach	403
 GET /api/services/{id}/performance/summary	reach	reach	403

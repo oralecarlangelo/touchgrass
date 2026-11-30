@@ -34,6 +34,9 @@ const (
 	recreateDeployScript = "recreate-deploy.sh"
 	// recreateRollbackScript is the default recreate rollback script name.
 	recreateRollbackScript = "recreate-rollback.sh"
+	// observeOnlyScript refuses every deploy and rollback; it is drafted
+	// when no recreate scripts are installed (scripts/deploy/ ships it).
+	observeOnlyScript = "observe-only.sh"
 	// colorBlueSuffix pairs with colorGreenSuffix for detection.
 	colorBlueSuffix = "-blue"
 	// colorGreenSuffix pairs with colorBlueSuffix for detection.
@@ -159,6 +162,14 @@ func (o *Onboarding) Draft(ctx context.Context, name string, verifyHealth bool) 
 
 	draft.Confidence = confidence(draft, project, svc, found.Labels[docker.LabelComposeWorkingDir])
 
+	// Script availability is about this host, not about how well the
+	// container was identified, so it is noted after grading.
+	if draft.Strategy == model.StrategyRecreate {
+		if note := o.draftRecreateScripts(&draft); note != "" {
+			draft.Warnings = append(draft.Warnings, note)
+		}
+	}
+
 	return draft, nil
 }
 
@@ -198,6 +209,41 @@ func (o *Onboarding) discoverUnmanaged(ctx context.Context, name string) ([]dock
 	return containers, found, nil
 }
 
+// draftRecreateScripts drafts the recreate scripts that are actually
+// installed: recreate-deploy.sh/recreate-rollback.sh when both are
+// executable, else observe-only.sh (monitoring only, deploys refused),
+// else the recreate names. The returned note, when set, tells the admin
+// which case applied: a draft never silently points at a missing script.
+func (o *Onboarding) draftRecreateScripts(draft *model.ServiceSuggestion) string {
+	deploy := filepath.Join(o.scriptsDir, recreateDeployScript)
+	rollback := filepath.Join(o.scriptsDir, recreateRollbackScript)
+
+	if checkExecutable(deploy) == nil && checkExecutable(rollback) == nil {
+		draft.DeployScript, draft.RollbackScript = deploy, rollback
+
+		return ""
+	}
+
+	observe := filepath.Join(o.scriptsDir, observeOnlyScript)
+	if checkExecutable(observe) == nil {
+		draft.DeployScript, draft.RollbackScript = observe, observe
+
+		return fmt.Sprintf(
+			"%s and %s are not installed in %s; drafted %s, so this service is monitored only and "+
+				"deploy/rollback are refused until you set your own scripts",
+			recreateDeployScript, recreateRollbackScript, o.scriptsDir, observeOnlyScript,
+		)
+	}
+
+	draft.DeployScript, draft.RollbackScript = deploy, rollback
+
+	return fmt.Sprintf(
+		"no deploy scripts are installed in %s; install %s (shipped in scripts/deploy/) for a monitor-only "+
+			"service or create %s and %s, then save",
+		o.scriptsDir, observeOnlyScript, recreateDeployScript, recreateRollbackScript,
+	)
+}
+
 // draftRecreate fills the recreate fields: probed health URL plus default
 // script paths.
 func (o *Onboarding) draftRecreate(
@@ -207,8 +253,6 @@ func (o *Onboarding) draftRecreate(
 	verifyHealth bool,
 ) {
 	draft.Strategy = model.StrategyRecreate
-	draft.DeployScript = filepath.Join(o.scriptsDir, recreateDeployScript)
-	draft.RollbackScript = filepath.Join(o.scriptsDir, recreateRollbackScript)
 
 	if !verifyHealth {
 		return

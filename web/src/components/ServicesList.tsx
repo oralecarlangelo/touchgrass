@@ -21,6 +21,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import DeleteServiceDialog from './DeleteServiceDialog.tsx';
+import ServiceConfigDialog from './ServiceConfigDialog.tsx';
 import type { ServiceView } from '@/lib/api.ts';
 
 const pageSize = 10;
@@ -42,6 +43,7 @@ export default function ServicesList({
   const [health, setHealth] = useState<(typeof healthOptions)[number]>('all');
   const [page, setPage] = useState(0);
   const [pendingDelete, setPendingDelete] = useState<ServiceView | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -136,6 +138,16 @@ export default function ServicesList({
                       </Button>
                       {isAdmin && (
                         <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setEditing(service.id)}
+                          aria-label={`Edit config of ${service.id}`}
+                        >
+                          Edit config
+                        </Button>
+                      )}
+                      {isAdmin && (
+                        <Button
                           variant="ghost"
                           size="sm"
                           className="text-destructive hover:text-destructive"
@@ -159,6 +171,8 @@ export default function ServicesList({
             </TableBody>
           </Table>
         )}
+
+        <ServiceConfigDialog serviceId={editing} onClose={() => setEditing(null)} />
 
         <DeleteServiceDialog
           service={pendingDelete}

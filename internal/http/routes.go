@@ -104,6 +104,8 @@ func (s *Server) routes() []route {
 		{method: nethttp.MethodGet, pattern: "/api/services", kind: guardServiceQuery, capability: authz.ServiceRead, listScoped: true, handler: s.handleServices},
 		{method: nethttp.MethodPost, pattern: "/api/services", kind: guardFleet, capability: authz.ServicesManage, handler: s.handleCreateService},
 		{method: nethttp.MethodDelete, pattern: "/api/services/{id}", kind: guardFleet, capability: authz.ServicesManage, handler: s.handleDeleteService},
+		{method: nethttp.MethodGet, pattern: "/api/services/{id}/config", kind: guardFleet, capability: authz.ServicesManage, handler: s.handleServiceConfig},
+		{method: nethttp.MethodPut, pattern: "/api/services/{id}/config", kind: guardFleet, capability: authz.ServicesManage, handler: s.handleUpdateServiceConfig},
 		{method: nethttp.MethodGet, pattern: "/api/onboarding/suggest", kind: guardFleet, capability: authz.ServicesManage, handler: s.handleOnboardingSuggest},
 
 		// Metrics and performance of one service.

@@ -111,3 +111,45 @@ func (s *Server) handleDeleteService(w nethttp.ResponseWriter, r *nethttp.Reques
 
 	w.WriteHeader(nethttp.StatusNoContent)
 }
+
+// handleServiceConfig returns a service's stored definition for editing.
+func (s *Server) handleServiceConfig(w nethttp.ResponseWriter, r *nethttp.Request) {
+	view, err := s.onboarding.Config(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeServiceError(w, s.logger, err, "failed to load service config")
+
+		return
+	}
+
+	writeJSON(w, s.logger, nethttp.StatusOK, view)
+}
+
+// updateServiceConfigRequest replaces the strategy config, env block
+// included, as one validated JSON object.
+type updateServiceConfigRequest struct {
+	Config json.RawMessage `json:"config"`
+}
+
+// handleUpdateServiceConfig validates, stores and audits a config edit.
+func (s *Server) handleUpdateServiceConfig(w nethttp.ResponseWriter, r *nethttp.Request) {
+	body, ok := decodeBody[updateServiceConfigRequest](w, s.logger, r)
+	if !ok {
+		return
+	}
+
+	id := r.PathValue("id")
+	if err := s.onboarding.UpdateConfig(r.Context(), id, body.Config, requestActor(r)); err != nil {
+		writeServiceError(w, s.logger, err, "failed to update service config")
+
+		return
+	}
+
+	view, err := s.onboarding.Config(r.Context(), id)
+	if err != nil {
+		writeServiceError(w, s.logger, err, "failed to load service config")
+
+		return
+	}
+
+	writeJSON(w, s.logger, nethttp.StatusOK, view)
+}

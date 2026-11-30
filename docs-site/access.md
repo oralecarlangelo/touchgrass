@@ -201,7 +201,7 @@ it. A raw HTTP client gains nothing.
 | Any route but session, password and logout, on a temporary password | 403 `password_change_required` |
 
 `GET /api/auth/me` returns `all_services`, `services` and
-`capabilities` for the signed-in user. In the [REST API](/api/)
+`capabilities` for the signed-in user. In the [REST API](./api/index.html){target="_self"}
 reference every operation states its capability and scope as
 `x-touchgrass-capability` and `x-touchgrass-scope`.
 

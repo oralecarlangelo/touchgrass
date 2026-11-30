@@ -12,7 +12,7 @@ export default defineConfig({
     nav: [
       { text: 'Guide', link: '/quickstart' },
       { text: 'SDK', link: '/sdk' },
-      { text: 'API reference', link: '/api/' },
+      { text: 'API reference', link: '/api/index.html', target: '_self' },
     ],
     sidebar: [
       {
@@ -37,7 +37,6 @@ export default defineConfig({
           { text: 'Deploys', link: '/deploys' },
           { text: 'Environment & secrets', link: '/env' },
           { text: 'Databases', link: '/databases' },
-          { text: 'Environment & secrets', link: '/env' },
           { text: 'Users, roles & access', link: '/access' },
           { text: 'Self-hosting', link: '/self-hosting' },
           { text: 'Troubleshooting', link: '/troubleshooting' },
@@ -45,7 +44,7 @@ export default defineConfig({
       },
       {
         text: 'Reference',
-        items: [{ text: 'REST API', link: '/api/' }],
+        items: [{ text: 'REST API', link: '/api/index.html', target: '_self' }],
       },
     ],
     socialLinks: [{ icon: 'github', link: 'https://github.com/oralecarlangelo/touchgrass' }],

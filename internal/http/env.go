@@ -305,6 +305,9 @@ func writeEnvError(w nethttp.ResponseWriter, logger *slog.Logger, err error, mes
 		writeError(w, logger, err, "env entries already exist; pass replace to overwrite", "env_has_entries", nethttp.StatusConflict)
 	case errors.Is(err, service.ErrEnvApplyInProgress):
 		writeError(w, logger, err, "an env apply is already running", "env_apply_in_progress", nethttp.StatusConflict)
+	case errors.Is(err, service.ErrEnvImportRequired):
+		writeError(w, logger, err, "the target env file already has keys; import it before the first apply",
+			"env_import_required", nethttp.StatusConflict)
 	case errors.Is(err, service.ErrEnvNothingToApply):
 		writeError(w, logger, err, "no pending env changes to apply", "env_nothing_to_apply", nethttp.StatusConflict)
 	case errors.Is(err, service.ErrEnvConfirmationMismatch):

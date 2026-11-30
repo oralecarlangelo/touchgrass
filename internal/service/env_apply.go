@@ -100,6 +100,10 @@ func (e *Env) Apply(ctx context.Context, request EnvApplyRequest) (string, error
 		return "", err
 	}
 
+	if err := e.importRequired(ctx, serviceID, target); err != nil {
+		return "", err
+	}
+
 	return e.launch(ctx, target, entries, diff, summary, actor)
 }
 

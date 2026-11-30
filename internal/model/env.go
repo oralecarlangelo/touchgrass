@@ -247,4 +247,8 @@ type EnvView struct {
 	LastValidation  *EnvValidation      `json:"last_validation"`
 	ApplyInProgress bool                `json:"apply_in_progress"`
 	ActiveRunID     string              `json:"active_run_id,omitempty"`
+	// ImportRequired is true when nothing was ever imported or applied
+	// and the target file already holds keys: apply is refused until an
+	// import keeps them.
+	ImportRequired bool `json:"import_required"`
 }

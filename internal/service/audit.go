@@ -35,6 +35,7 @@ func (a *Audit) Record(ctx context.Context, record model.AuditRecord) (int64, er
 		model.AuditLogin,
 		model.AuditDeploy,
 		model.AuditServiceCreate,
+		model.AuditServiceUpdate,
 		model.AuditServiceDelete,
 		model.AuditUserCreate,
 		model.AuditUserUpdate,

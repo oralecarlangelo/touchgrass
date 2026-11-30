@@ -11,6 +11,16 @@ keeps the receipt.
 one deploy script, one rollback script. Use it for internal tools,
 workers, and anything where a few seconds of downtime is fine.
 
+Onboarding drafts `recreate-deploy.sh` and `recreate-rollback.sh`
+from `TOUCHGRASS_SCRIPTS_DIR` only when both are installed there. If
+they are not but `observe-only.sh` is, the draft uses it for both and
+says so: the service is monitored only and deploy/rollback are refused
+(exit 78) — the right default for a workload another pipeline
+releases. Release archives ship it as `scripts/deploy/observe-only.sh`;
+install it with `sudo install -m 0755 observe-only.sh
+/opt/touchgrass/scripts/`. Point a service at your own scripts any time
+with **Services → Edit config**.
+
 **Blue-green** is two identical colors behind nginx: only the live
 color takes traffic. A cutover boots the idle color, flips the
 nginx upstream, and verifies — downtime should read `0`. Use it for
@@ -67,7 +77,7 @@ it back under management at any time.
 - `POST /api/services/{id}/deploys` — record an externally-run deploy.
 - `DELETE /api/services/{id}` — remove a service from management.
 
-Shapes are in the [REST API reference](/api/).
+Shapes are in the [REST API reference](./api/index.html){target="_self"}.
 
 ## Limits
 

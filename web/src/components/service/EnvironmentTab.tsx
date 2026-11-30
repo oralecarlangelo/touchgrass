@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { History, Lock, MoreHorizontal, RefreshCw, Search, Upload } from 'lucide-react';
+import { History, Lock, MoreHorizontal, RefreshCw, Search, Settings2, ShieldAlert, Upload } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -29,6 +29,7 @@ import {
 } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import ErrorState from '../ErrorState.tsx';
+import ServiceConfigDialog from '../ServiceConfigDialog.tsx';
 import EnvAddRow from '../env/EnvAddRow.tsx';
 import EnvApplyProgress from '../env/EnvApplyProgress.tsx';
 import { EnvNoEntries, EnvNotConfigured } from '../env/EnvEmptyStates.tsx';
@@ -154,6 +155,8 @@ export interface EnvironmentTabViewProps {
   onDiscard: () => void;
   onRetryRun: () => void;
   onDismissRun: () => void;
+  // Opens the admin config editor for the env target; absent for others.
+  onEditConfig?: () => void;
   entryActions: EnvEntryActions;
 }
 
@@ -213,7 +216,12 @@ export function EnvironmentTabView(props: EnvironmentTabViewProps) {
   if (!overview.configured) {
     return (
       <div className="space-y-4">
-        <EnvNotConfigured reason={overview.reason} serviceId={service.id} isAdmin={isAdmin} />
+        <EnvNotConfigured
+          reason={overview.reason}
+          serviceId={service.id}
+          isAdmin={isAdmin}
+          onEditConfig={props.onEditConfig}
+        />
       </div>
     );
   }
@@ -256,6 +264,12 @@ export function EnvironmentTabView(props: EnvironmentTabViewProps) {
             <History aria-hidden />
             Revisions
           </Button>
+          {isAdmin && props.onEditConfig !== undefined && (
+            <Button type="button" variant="outline" size="sm" onClick={props.onEditConfig}>
+              <Settings2 aria-hidden />
+              Env target
+            </Button>
+          )}
           {access.import && entries.length > 0 && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -291,6 +305,31 @@ export function EnvironmentTabView(props: EnvironmentTabViewProps) {
           <AlertTitle>An apply is running</AlertTitle>
           <AlertDescription>
             Another session started it. The table is read-only until it finishes; this page refreshes on its own.
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {overview.import_required && entries.length > 0 && (
+        <Alert variant="destructive">
+          <ShieldAlert aria-hidden />
+          <AlertTitle>Import the host file before the first apply</AlertTitle>
+          <AlertDescription>
+            <p>
+              {overview.target?.path ?? 'The target file'} already has keys that touchgrass never imported. Apply
+              rewrites the whole file from this list, so it is blocked until the file is imported. Re-importing
+              replaces the staged entries here; add them again afterwards.
+            </p>
+            {access.import && (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                disabled={readOnly || props.importBusy}
+                onClick={() => props.onImport(true)}
+              >
+                Import from the host file
+              </Button>
+            )}
           </AlertDescription>
         </Alert>
       )}
@@ -458,7 +497,7 @@ export function EnvironmentTabView(props: EnvironmentTabViewProps) {
         authors={authors}
         canApply={access.apply}
         canDiscard={access.discard}
-        disabled={applyInProgress || props.busyKey !== null}
+        disabled={applyInProgress || props.busyKey !== null || overview.import_required}
         onReview={props.onReview}
         onDiscard={props.onDiscard}
       />
@@ -503,6 +542,7 @@ export default function EnvironmentTab({
   const [importError, setImportError] = useState<string | null>(null);
   const [importResult, setImportResult] = useState<EnvImportResult | null>(null);
   const [replaceOpen, setReplaceOpen] = useState(false);
+  const [configOpen, setConfigOpen] = useState(false);
   const [runKind, setRunKind] = useState<'apply' | 'rollback'>('apply');
   const [viewerNotice, setViewerNotice] = useState(false);
   const [now, setNow] = useState(() => Date.now());
@@ -531,6 +571,7 @@ export default function EnvironmentTab({
           pending_count: 0,
           last_validation: null,
           apply_in_progress: false,
+          import_required: false,
         });
         setError(null);
         return;
@@ -1026,6 +1067,7 @@ export default function EnvironmentTab({
           setTimeout(() => setPrefillKey(key), 0);
         }}
         onImport={(replace) => void handleImport(replace)}
+        onEditConfig={access.apply ? () => setConfigOpen(true) : undefined}
         onOpenRevisions={openRevisions}
         onReview={() => void openReview()}
         onDiscard={() => setDiscardOpen(true)}
@@ -1057,6 +1099,12 @@ export default function EnvironmentTab({
         error={applyError}
         onClose={() => setReviewOpen(false)}
         onApply={(input) => void handleApply(input)}
+      />
+
+      <ServiceConfigDialog
+        serviceId={configOpen ? service.id : null}
+        onClose={() => setConfigOpen(false)}
+        onSaved={() => void load()}
       />
 
       <EnvRevisionsSheet

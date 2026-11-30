@@ -86,7 +86,7 @@ leaving it hanging.
 - `GET /api/databases/jobs`, `GET /api/databases/jobs/{id}` —
   job list and detail.
 
-Shapes are in the [REST API reference](/api/).
+Shapes are in the [REST API reference](./api/index.html){target="_self"}.
 
 ## Limits
 

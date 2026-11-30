@@ -30,6 +30,7 @@ archives:
       - README.md
       - scripts/updater/install.py
       - scripts/updater/updater.py
+      - scripts/deploy/observe-only.sh
       - docs/native-updates.md
 
 checksum:

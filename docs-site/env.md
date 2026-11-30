@@ -37,7 +37,15 @@ changes are gone. Back the key up separately from `touchgrass.db`.
 
 ## Configure a service
 
-Add an `env` block to the service's config JSON beside its strategy
+Admins open **Services → Edit config** (or **Environment → Edit
+config / Env target**) to set the target with form fields or edit the
+whole config as JSON. Every save is validated — strategy fields,
+executable scripts, an absolute `target.path`, a `user[:group]` owner,
+an octal mode, one-line commands, an http(s) `probe_url` — and audited
+as `service_update` with the changed top-level keys (never values).
+The same is `PUT /api/services/{id}/config` with `{"config": {…}}`.
+
+The `env` block sits in the service's config JSON beside its strategy
 fields:
 
 ```json
@@ -94,6 +102,14 @@ Keys whose names contain `KEY`, `SECRET`, `TOKEN`, `PASSWORD`, `PASS`,
 default to secret. Flip the flag per entry afterwards if the guess was
 wrong. Import refuses with 409 `env_has_entries` when the store already
 holds entries; pass `{"replace": true}` (or `--replace`) to overwrite.
+
+**Import before the first apply.** An apply renders the whole file
+from the store. Until a service has imported or applied once, apply
+answers 409 `env_import_required` whenever the target already holds a
+`KEY=VALUE` line, and the Environment tab blocks Apply with an *Import
+the host file* prompt. A missing or key-free target applies normally.
+The check fails closed: a target that exists but cannot be read counts
+as holding keys, so fix read access (or `read_cmd`) and import.
 
 ## Change values
 

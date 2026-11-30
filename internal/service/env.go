@@ -6,7 +6,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -40,6 +42,10 @@ var (
 	// ErrEnvPendingChanged refuses an apply whose reviewed file is no
 	// longer the file that would be written.
 	ErrEnvPendingChanged = errors.New("service: pending env changes differ from the reviewed set")
+	// ErrEnvImportRequired refuses a first apply over a target file that
+	// already holds keys the store never imported: the apply would
+	// rewrite the file from the store and drop every one of them.
+	ErrEnvImportRequired = errors.New("service: target env file exists; import it before the first apply")
 )
 
 // EnvActor is who makes an env change and how far their authority goes.
@@ -275,9 +281,57 @@ func (e *Env) View(ctx context.Context, serviceID string) (model.EnvView, error)
 		view.AppliedRevision = &model.EnvRevisionSummary{
 			ID: applied.ID, CreatedAt: applied.CreatedAt, CreatedBy: applied.CreatedBy, Summary: applied.Summary,
 		}
+
+		return view, nil
 	}
 
+	view.ImportRequired = e.targetHasUnimportedKeys(ctx, target)
+
 	return view, nil
+}
+
+// importRequired reports ErrEnvImportRequired when the service has never
+// imported or applied a revision while its target file already exists.
+// An apply renders the whole file from the store, so applying first
+// would silently drop every key that only lives on disk.
+func (e *Env) importRequired(ctx context.Context, serviceID string, target envTarget) error {
+	_, found, err := e.store.AppliedRevision(ctx, serviceID)
+	if err != nil {
+		return err
+	}
+
+	if found || !e.targetHasUnimportedKeys(ctx, target) {
+		return nil
+	}
+
+	return fmt.Errorf("%w: %s", ErrEnvImportRequired, target.cfg.Target.Path)
+}
+
+// targetHasUnimportedKeys reports whether the target holds at least one
+// KEY=VALUE line. It fails closed: a target that exists but cannot be
+// read counts as holding keys, so only a missing or key-free file lets a
+// first apply through.
+func (e *Env) targetHasUnimportedKeys(ctx context.Context, target envTarget) bool {
+	data, err := e.readTarget(ctx, target)
+	if err == nil {
+		defer secret.Zero(data)
+
+		parsed, _ := parseEnvFile(string(data))
+
+		return len(parsed) > 0
+	}
+
+	if errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+
+	// sudo cat and read_cmd failures are opaque; a stat tells a missing
+	// file (safe to create) from an unreadable one (refuse).
+	if _, statErr := os.Stat(target.cfg.Target.Path); errors.Is(statErr, fs.ErrNotExist) {
+		return false
+	}
+
+	return true
 }
 
 // viewValidation loads the last validator outcome and derives the set of

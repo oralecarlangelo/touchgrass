@@ -532,3 +532,49 @@ func TestMissingRequired(t *testing.T) {
 	})
 	requireEqual(t, "missingRequired", strings.Join(got, ","), "DB_URL,API_KEY,PORT")
 }
+
+func TestEnvApplyImportRequired(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name           string
+		file           string
+		importFirst    bool
+		expectRequired bool
+	}{
+		{name: "missing target applies", file: "", expectRequired: false},
+		{name: "key-free target applies", file: testEnvOldFile, expectRequired: false},
+		{name: "target with keys refuses", file: "KEEP_ME=1\n", expectRequired: true},
+		{name: "target with keys applies after import", file: "KEEP_ME=1\n", importFirst: true, expectRequired: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			fixture := newEnvFixture(t, healthyProber())
+			if tt.file != "" {
+				fixture.writeTarget(t, tt.file)
+			}
+
+			if tt.importFirst {
+				_, err := fixture.env.Import(context.Background(), testEnvServiceID, false, testEnvActor)
+				requireNoError(t, err, "Import()")
+			}
+
+			fixture.stage(t, "NEW_KEY", "v", false)
+			requireEqual(t, "view import_required", fixture.view(t).ImportRequired, tt.expectRequired)
+
+			runID, err := fixture.env.Apply(context.Background(), applyRequest(testEnvServiceID, "first apply"))
+			if tt.expectRequired {
+				requireEqual(t, "apply refused", errors.Is(err, ErrEnvImportRequired), true)
+				requireEqual(t, "file untouched", fixture.readTarget(t, ""), tt.file)
+
+				return
+			}
+
+			requireNoError(t, err, "Apply()")
+			requireEqual(t, "run state", fixture.await(t, runID).State, model.EnvRunSucceeded)
+		})
+	}
+}

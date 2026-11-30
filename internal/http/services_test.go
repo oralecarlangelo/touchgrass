@@ -408,3 +408,58 @@ func TestHandleDeleteService(t *testing.T) {
 		)
 	}
 }
+
+// serveAsAdmin sends one authenticated request and returns status and body.
+func serveAsAdmin(t *testing.T, server *Server, method, target, body string) (int, []byte) {
+	t.Helper()
+
+	req := httptest.NewRequestWithContext(t.Context(), method, target, strings.NewReader(body))
+	req.AddCookie(authCookie(t, server))
+
+	rec := httptest.NewRecorder()
+	server.handler.ServeHTTP(rec, req)
+
+	return rec.Code, rec.Body.Bytes()
+}
+
+func TestHandleServiceConfigRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	server := onboardingTestServer(t, stubLister{}, stubProber{})
+	created := createServiceBody(t)
+
+	if status, body := serveAsAdmin(t, server, nethttp.MethodPost, testServicesPath, created); status != nethttp.StatusCreated {
+		t.Fatalf("create status = %d (body: %s)", status, body)
+	}
+
+	var envelope struct {
+		Config map[string]any `json:"config"`
+	}
+	if err := json.Unmarshal([]byte(created), &envelope); err != nil {
+		t.Fatalf("decoding create body: %v", err)
+	}
+
+	envelope.Config["env"] = map[string]any{"target": map[string]any{"path": "/srv/app/.env", "mode": "0640"}, "sudo": true}
+
+	update, err := json.Marshal(map[string]any{"config": envelope.Config})
+	if err != nil {
+		t.Fatalf("encoding update: %v", err)
+	}
+
+	configPath := testServicesPath + "/shop-web/config"
+
+	status, body := serveAsAdmin(t, server, nethttp.MethodPut, configPath, string(update))
+	if status != nethttp.StatusOK || !strings.Contains(string(body), `"/srv/app/.env"`) {
+		t.Fatalf("put status = %d body = %s, want 200 with the env target", status, body)
+	}
+
+	status, body = serveAsAdmin(t, server, nethttp.MethodGet, configPath, "")
+	if status != nethttp.StatusOK || !strings.Contains(string(body), `"sudo":true`) {
+		t.Fatalf("get status = %d body = %s, want 200 with the saved env block", status, body)
+	}
+
+	status, body = serveAsAdmin(t, server, nethttp.MethodPut, configPath, `{"config":{"service":"web"}}`)
+	if status != nethttp.StatusBadRequest || !strings.Contains(string(body), testInvalidRequest) {
+		t.Errorf("invalid put status = %d body = %s, want 400 %s", status, body, testInvalidRequest)
+	}
+}

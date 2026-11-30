@@ -11,6 +11,7 @@ const (
 	AuditLogin                = "login"
 	AuditDeploy               = "deploy"
 	AuditServiceCreate        = "service_create"
+	AuditServiceUpdate        = "service_update"
 	AuditServiceDelete        = "service_delete"
 	AuditUserCreate           = "user_create"
 	AuditUserUpdate           = "user_update"

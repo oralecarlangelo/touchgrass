@@ -30,10 +30,12 @@ export function EnvNotConfigured({
   reason,
   serviceId,
   isAdmin,
+  onEditConfig,
 }: {
   reason: EnvNotConfiguredReason | undefined;
   serviceId: string;
   isAdmin: boolean;
+  onEditConfig?: () => void;
 }) {
   if (reason === 'key_missing') {
     return (
@@ -69,9 +71,15 @@ export function EnvNotConfigured({
       <p className="text-muted-foreground text-sm">
         touchgrass does not know which file on the host holds this service's environment yet.
         {isAdmin
-          ? ' Add the target to the service config, then reload this tab.'
+          ? ' Add the target to the service config with Edit config; this tab reloads when you save.'
           : ' An admin adds the target to the service config.'}
       </p>
+      {isAdmin && onEditConfig !== undefined && (
+        <Button type="button" size="sm" onClick={onEditConfig}>
+          <Settings2 aria-hidden />
+          Edit config
+        </Button>
+      )}
       {isAdmin && (
         <pre
           aria-label="Service config snippet"

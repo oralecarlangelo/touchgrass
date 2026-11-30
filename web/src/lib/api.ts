@@ -480,6 +480,30 @@ export async function fetchCollectorStatuses(signal?: AbortSignal): Promise<Coll
   return result.collectors ?? [];
 }
 
+export interface ServiceConfig {
+  id: string;
+  name: string;
+  strategy: string;
+  compose_project: string;
+  compose_dir: string;
+  config: Record<string, unknown>;
+}
+
+function serviceConfigPath(serviceId: string): string {
+  return `/api/services/${encodeURIComponent(serviceId)}/config`;
+}
+
+export async function fetchServiceConfig(serviceId: string, signal?: AbortSignal): Promise<ServiceConfig> {
+  return request<ServiceConfig>(serviceConfigPath(serviceId), { signal });
+}
+
+export async function updateServiceConfig(
+  serviceId: string,
+  config: Record<string, unknown>,
+): Promise<ServiceConfig> {
+  return request<ServiceConfig>(serviceConfigPath(serviceId), { ...jsonBody({ config }), method: 'PUT' });
+}
+
 export async function deleteService(serviceId: string): Promise<void> {
   await request<undefined>(`/api/services/${encodeURIComponent(serviceId)}`, { method: 'DELETE' });
 }
@@ -1786,6 +1810,9 @@ export interface EnvOverview {
   apply_in_progress: boolean;
   // Optional: id of the run behind `apply_in_progress`, when the API has one.
   active_run_id?: string | null;
+  // Nothing was ever imported or applied and the host file already has
+  // keys: the server refuses Apply (env_import_required) until an import.
+  import_required: boolean;
 }
 
 export interface EnvDiff {
@@ -1855,6 +1882,7 @@ export async function fetchEnv(serviceId: string): Promise<EnvOverview> {
     last_validation: body.last_validation ?? null,
     pending_count: body.pending_count ?? 0,
     apply_in_progress: body.apply_in_progress === true,
+    import_required: body.import_required === true,
   };
 }
 

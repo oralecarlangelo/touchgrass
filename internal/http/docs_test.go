@@ -55,6 +55,20 @@ func TestDocs(t *testing.T) {
 			expectedContent: testContentHTML,
 		},
 		{
+			name:            "html suffix serves directory index",
+			target:          "/docs/api.html",
+			expectedStatus:  nethttp.StatusOK,
+			expectedBody:    "<p>test api ref</p>",
+			expectedContent: testContentHTML,
+		},
+		{
+			name:            "clean url serves html page",
+			target:          "/docs/guide",
+			expectedStatus:  nethttp.StatusOK,
+			expectedBody:    "<p>test guide</p>",
+			expectedContent: testContentHTML,
+		},
+		{
 			name:            "missing page serves 404",
 			target:          "/docs/nope.html",
 			expectedStatus:  nethttp.StatusNotFound,

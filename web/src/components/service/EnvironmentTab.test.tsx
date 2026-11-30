@@ -41,6 +41,7 @@ const configured: EnvOverview = {
   pending_count: 3,
   last_validation: { ok: false, lines: ['missing required keys: SMTP_HOST'], at: '2026-11-09T00:00:00Z' },
   apply_in_progress: false,
+  import_required: false,
 };
 
 const noop = () => undefined;
@@ -122,6 +123,20 @@ describe('EnvironmentTabView states', () => {
     expect(viewer).toContain('Configure the env target');
     expect(viewer).not.toContain('validate_cmd');
     expect(viewer).toContain('An admin adds the target');
+  });
+
+  it('offers Edit config on a missing target to admins with the editor', () => {
+    const base: EnvOverview = { ...configured, configured: false, reason: 'no_target', target: null, entries: [] };
+    expect(render({ overview: base, onEditConfig: () => undefined })).toContain('Edit config');
+    expect(render({ overview: base, access: readOnlyEnvAccess, onEditConfig: () => undefined })).not.toContain('Edit config');
+  });
+
+  it('blocks apply until the host file is imported', () => {
+    const blocked: EnvOverview = { ...configured, applied_revision: null, import_required: true };
+    const html = render({ overview: blocked });
+    expect(html).toContain('Import the host file before the first apply');
+    expect(html).toContain('Import from the host file');
+    expect(render({ overview: configured })).not.toContain('before the first apply');
   });
 
   it('explains a missing encryption key', () => {

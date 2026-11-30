@@ -717,6 +717,59 @@ paths:
         '204': { description: Deleted }
         '400': { $ref: '#/components/responses/BadRequest' }
         '404': { description: Unknown service id }
+  /services/{id}/config:
+    get:
+      x-touchgrass-capability: services.manage
+      x-touchgrass-scope: fleet
+      operationId: getServiceConfig
+      tags: [services]
+      summary: Read a service's stored definition
+      description: |
+        Returns the stored strategy config, including the optional `env`
+        block, so an admin can edit it. Config never holds env values;
+        those live encrypted in the env store.
+      parameters:
+        - $ref: '#/components/parameters/ServicePath'
+      responses:
+        '200':
+          description: Stored definition
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServiceConfig' }
+        '404': { description: Unknown service id }
+    put:
+      x-touchgrass-capability: services.manage
+      x-touchgrass-scope: fleet
+      operationId: updateServiceConfig
+      tags: [services]
+      summary: Replace a service's config
+      description: |
+        Replaces the whole config object. It is validated like creation
+        (required strategy fields, executable scripts) plus the `env`
+        block: absolute target path, `user[:group]` owner, octal mode,
+        one-line commands, http(s) `probe_url`. Audited as
+        `service_update` with the changed top-level keys, never values.
+      parameters:
+        - $ref: '#/components/parameters/ServicePath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [config]
+              properties:
+                config:
+                  type: object
+                  additionalProperties: true
+      responses:
+        '200':
+          description: Updated definition
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServiceConfig' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { description: Unknown service id }
   /services/{id}/metrics:
     get:
       x-touchgrass-capability: metrics.read
@@ -2759,8 +2812,9 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
           description: >-
-            env_apply_in_progress, env_nothing_to_apply, or
-            env_pending_changed (rendered_sha256 was sent and the
+            env_apply_in_progress, env_nothing_to_apply,
+            env_import_required (the target file holds keys that were
+            never imported), or env_pending_changed (rendered_sha256 was sent and the
             pending set has changed since that diff)
           content:
             application/json:
@@ -2951,6 +3005,18 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
   schemas:
+    ServiceConfig:
+      type: object
+      required: [id, name, strategy, compose_project, compose_dir, config]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        strategy: { type: string, enum: [recreate, bluegreen] }
+        compose_project: { type: string }
+        compose_dir: { type: string }
+        config:
+          type: object
+          additionalProperties: true
     EnvTarget:
       type: object
       required: [path, owner, mode]
@@ -3020,6 +3086,12 @@ components:
             - type: 'null'
         apply_in_progress: { type: boolean }
         active_run_id: { type: string, description: Present while apply_in_progress is true }
+        import_required:
+          type: boolean
+          description: >-
+            True when nothing was ever imported or applied and the target
+            file already holds keys. Apply answers 409 env_import_required
+            until an import keeps them, so a first apply cannot wipe them.
     EnvDiff:
       type: object
       required: [added, changed, removed]

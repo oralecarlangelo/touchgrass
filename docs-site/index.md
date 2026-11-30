@@ -11,7 +11,8 @@ hero:
       link: /quickstart
     - theme: alt
       text: REST API
-      link: /api/
+      link: /api/index.html
+      target: _self
 
 features:
   - title: Fail-open Node SDK

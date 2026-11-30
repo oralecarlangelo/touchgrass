@@ -27,16 +27,12 @@ func Docs(logger *slog.Logger, docs fs.FS) nethttp.Handler {
 			name += indexFile
 		}
 
-		if data, err := readDist(docs, name); err == nil {
-			nethttp.ServeContent(w, r, name, time.Time{}, bytes.NewReader(data))
+		for _, candidate := range docsCandidates(name) {
+			if data, err := readDist(docs, candidate); err == nil {
+				nethttp.ServeContent(w, r, candidate, time.Time{}, bytes.NewReader(data))
 
-			return
-		}
-
-		if data, err := readDist(docs, name+"/"+indexFile); err == nil {
-			nethttp.ServeContent(w, r, name, time.Time{}, bytes.NewReader(data))
-
-			return
+				return
+			}
 		}
 
 		if _, err := readDist(docs, indexFile); err != nil {
@@ -62,4 +58,22 @@ func Docs(logger *slog.Logger, docs fs.FS) nethttp.Handler {
 
 		nethttp.NotFound(w, r)
 	})
+}
+
+// docsCandidates lists the files a docs path may resolve to, in order:
+// the exact file, a directory index, the clean-URL page (/docs/sdk →
+// sdk.html), and the directory behind a .html page (/docs/api.html →
+// api/index.html, which is how the static API reference is built).
+func docsCandidates(name string) []string {
+	candidates := []string{name, name + "/" + indexFile}
+
+	if stem, ok := strings.CutSuffix(name, ".html"); ok {
+		return append(candidates, stem+"/"+indexFile)
+	}
+
+	if !strings.HasSuffix(name, "/") && !strings.Contains(name[strings.LastIndex(name, "/")+1:], ".") {
+		candidates = append(candidates, name+".html")
+	}
+
+	return candidates
 }

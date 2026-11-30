@@ -504,6 +504,35 @@ export async function updateServiceConfig(
   return request<ServiceConfig>(serviceConfigPath(serviceId), { ...jsonBody({ config }), method: 'PUT' });
 }
 
+export interface EnvCandidate {
+  path: string;
+  source: string;
+  exists: boolean;
+  readable: boolean;
+  writable: boolean;
+  owner?: string;
+  mode?: string;
+}
+
+export interface EnvDetection {
+  candidates: EnvCandidate[];
+  suggested: Record<string, unknown> | null;
+  setup: string[];
+  warnings: string[];
+}
+
+export async function detectServiceEnv(serviceId: string, path = ''): Promise<EnvDetection> {
+  const query = path === '' ? '' : `?path=${encodeURIComponent(path)}`;
+  const body = await request<EnvDetection>(`${serviceConfigPath(serviceId)}/detect${query}`);
+
+  return {
+    candidates: body.candidates ?? [],
+    suggested: body.suggested ?? null,
+    setup: body.setup ?? [],
+    warnings: body.warnings ?? [],
+  };
+}
+
 export async function deleteService(serviceId: string): Promise<void> {
   await request<undefined>(`/api/services/${encodeURIComponent(serviceId)}`, { method: 'DELETE' });
 }

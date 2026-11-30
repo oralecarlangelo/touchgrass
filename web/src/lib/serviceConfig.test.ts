@@ -29,3 +29,11 @@ describe('service config helpers', () => {
     expect(envFormProblems(envFormOf({}))).toEqual([]);
   });
 });
+
+describe('withEnvBlock', () => {
+  it('replaces only the env block', async () => {
+    const { withEnvBlock } = await import('./serviceConfig.ts');
+    const next = withEnvBlock({ service: 'web', env: { sudo: true } }, { target: { path: '/etc/app/env' }, read_cmd: 'x' });
+    expect(next).toEqual({ service: 'web', env: { target: { path: '/etc/app/env' }, read_cmd: 'x' } });
+  });
+});

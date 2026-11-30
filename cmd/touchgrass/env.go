@@ -19,9 +19,10 @@ import (
 	"github.com/oralecarlangelo/touchgrass/internal/store"
 )
 
-const envUsageText = `Usage: touchgrass env <import|set|apply> --service <id> [options]
+const envUsageText = `Usage: touchgrass env <detect|import|set|apply> --service <id> [options]
 
 Subcommands:
+  detect [--path FILE] [--save]   find the env file the containers load and propose (or save) the env block
   import [--replace]              read the configured target file into the store as applied entries
   set [--secret] KEY=VALUE        stage one entry (does not touch the file)
   apply [--summary TEXT]          render, validate, write, restart, probe; rolls back on failure
@@ -75,6 +76,8 @@ func runEnv(args []string) error {
 	}
 
 	switch args[0] {
+	case "detect":
+		return runEnvDetect(args[1:])
 	case "import":
 		return runEnvImport(args[1:])
 	case "set":
@@ -82,7 +85,7 @@ func runEnv(args []string) error {
 	case "apply":
 		return runEnvApply(args[1:])
 	default:
-		return fmt.Errorf("unknown env subcommand %q: want import, set, or apply", args[0])
+		return fmt.Errorf("unknown env subcommand %q: want detect, import, set, or apply", args[0])
 	}
 }
 

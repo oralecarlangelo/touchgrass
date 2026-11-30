@@ -31,6 +31,7 @@ archives:
       - scripts/updater/install.py
       - scripts/updater/updater.py
       - scripts/deploy/observe-only.sh
+      - scripts/deploy/env-file.sh
       - docs/native-updates.md
 
 checksum:

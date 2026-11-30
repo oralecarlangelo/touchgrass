@@ -13,13 +13,14 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { fetchServiceConfig, updateServiceConfig } from '@/lib/api.ts';
+import { detectServiceEnv, fetchServiceConfig, updateServiceConfig, type EnvDetection } from '@/lib/api.ts';
 import { envDocsHref } from '@/lib/env.ts';
 import {
   envFormOf,
   envFormProblems,
   formatConfig,
   parseConfigText,
+  withEnvBlock,
   withEnvField,
   type EnvTextField,
 } from '@/lib/serviceConfig.ts';
@@ -56,6 +57,8 @@ export default function ServiceConfigDialog({
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [detecting, setDetecting] = useState(false);
+  const [detection, setDetection] = useState<EnvDetection | null>(null);
 
   useEffect(() => {
     if (serviceId === null) {
@@ -66,6 +69,7 @@ export default function ServiceConfigDialog({
     setLoading(true);
     setError(null);
     setText('');
+    setDetection(null);
 
     fetchServiceConfig(serviceId, controller.signal)
       .then((view) => setText(formatConfig(view.config)))
@@ -92,6 +96,28 @@ export default function ServiceConfigDialog({
   function setEnv(field: EnvTextField | 'sudo', value: string | boolean) {
     if ('config' in parsed) {
       setText(formatConfig(withEnvField(parsed.config, field, value)));
+    }
+  }
+
+  async function handleDetect() {
+    if (serviceId === null || !('config' in parsed)) {
+      return;
+    }
+
+    setDetecting(true);
+    setError(null);
+
+    try {
+      const found = await detectServiceEnv(serviceId, form?.path ?? '');
+      setDetection(found);
+
+      if (found.suggested !== null) {
+        setText(formatConfig(withEnvBlock(parsed.config, found.suggested)));
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDetecting(false);
     }
   }
 
@@ -142,7 +168,23 @@ export default function ServiceConfigDialog({
         ) : (
           <div className="space-y-4">
             <fieldset className="space-y-3" disabled={form === null || saving} aria-label="Environment target">
-              <legend className="text-sm font-medium">Environment target</legend>
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-sm font-medium">Environment target</p>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={detecting || form === null}
+                  onClick={() => void handleDetect()}
+                >
+                  {detecting ? 'Detecting…' : form?.path ? 'Check this path' : 'Detect'}
+                </Button>
+              </div>
+              <p className="text-muted-foreground text-xs">
+                Detect reads the compose files this service runs from and fills in the env file its containers load.
+                With a path filled in, it checks that file instead. It reads no values and saves nothing.
+              </p>
+              {detection !== null && <DetectionSummary detection={detection} />}
               <div className="grid gap-3 sm:grid-cols-2">
                 {envFields.map(({ field, label, placeholder, hint }) => (
                   <div key={field} className={field === 'path' ? 'space-y-1 sm:col-span-2' : 'space-y-1'}>
@@ -204,5 +246,38 @@ export default function ServiceConfigDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function DetectionSummary({ detection }: { detection: EnvDetection }) {
+  return (
+    <div className="bg-muted/40 space-y-2 rounded-md border p-3 text-xs" aria-label="Detection result">
+      {detection.candidates.map((candidate) => (
+        <p key={candidate.path}>
+          <span className="font-mono">{candidate.path}</span> · {candidate.source}
+          {' · '}
+          {!candidate.exists
+            ? 'not created yet'
+            : candidate.readable && candidate.writable
+              ? 'touchgrass can read and write it'
+              : 'needs the privileged adapter'}
+          {candidate.owner ? ` · ${candidate.owner}` : ''}
+          {candidate.mode ? ` ${candidate.mode}` : ''}
+        </p>
+      ))}
+      {detection.warnings.map((warning) => (
+        <p key={warning} className="text-amber-600 dark:text-amber-400">
+          {warning}
+        </p>
+      ))}
+      {detection.setup.length > 0 && (
+        <>
+          <p className="font-medium">Run once on the host as an administrator, then save:</p>
+          <pre className="overflow-x-auto rounded bg-zinc-950 p-2 font-mono whitespace-pre-wrap text-zinc-100">
+            {detection.setup.join('\n')}
+          </pre>
+        </>
+      )}
+    </div>
   );
 }

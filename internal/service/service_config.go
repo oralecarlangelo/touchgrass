@@ -255,3 +255,33 @@ func validateEnvProbe(cfg model.EnvConfig) error {
 
 	return nil
 }
+
+// SaveEnvConfig sets the "env" block of a service's config, keeping every
+// other key, through the validated and audited UpdateConfig path.
+func (o *Onboarding) SaveEnvConfig(ctx context.Context, id string, env model.EnvConfig, actor string) error {
+	def, err := o.services.Get(ctx, id)
+	if err != nil {
+		return fmt.Errorf("loading service: %w", err)
+	}
+
+	config := map[string]json.RawMessage{}
+	if len(def.Config) > 0 {
+		if err := json.Unmarshal(def.Config, &config); err != nil {
+			return fmt.Errorf("%w: stored config is not a JSON object", ErrInvalidInput)
+		}
+	}
+
+	block, err := json.Marshal(env)
+	if err != nil {
+		return fmt.Errorf("encoding env block: %w", err)
+	}
+
+	config["env"] = block
+
+	raw, err := json.Marshal(config)
+	if err != nil {
+		return fmt.Errorf("encoding config: %w", err)
+	}
+
+	return o.UpdateConfig(ctx, id, raw, actor)
+}

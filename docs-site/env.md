@@ -45,6 +45,35 @@ an octal mode, one-line commands, an http(s) `probe_url` — and audited
 as `service_update` with the changed top-level keys (never values).
 The same is `PUT /api/services/{id}/config` with `{"config": {…}}`.
 
+### Detect it
+
+**Detect** in the Edit config dialog (or `touchgrass env detect --service
+api`) finds the file for you. It reads the compose files the service's
+containers came from (their `com.docker.compose.project.config_files`
+label, else the default names in `compose_dir`), takes each `env_file`
+entry, and expands `${VAR:-default}` from the project's `.env`. It reads
+no env values and saves nothing.
+
+- If touchgrass can read and write the file, the proposal is a plain
+  target with the file's current owner and mode.
+- Otherwise it proposes `read_cmd`/`write_cmd` through the shipped
+  `env-file.sh` adapter, plus the two one-time host steps: installing
+  the adapter and a sudoers grant pinned to that exact file. The adapter
+  keeps the existing owner, group and mode, keeps a `.bak`, and refuses
+  empty input.
+- When compose files are unreadable or use variables it cannot
+  resolve, fill in the path and choose **Check this path** (or pass
+  `--path`).
+
+On the host, the whole onboarding is:
+
+```bash
+touchgrass env detect --service api           # review the proposal and setup lines
+# run the printed setup lines once, as an administrator
+touchgrass env detect --service api --save    # audited as service_update
+touchgrass env import --service api           # keep every existing key
+```
+
 The `env` block sits in the service's config JSON beside its strategy
 fields:
 

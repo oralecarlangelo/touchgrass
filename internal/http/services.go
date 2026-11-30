@@ -153,3 +153,16 @@ func (s *Server) handleUpdateServiceConfig(w nethttp.ResponseWriter, r *nethttp.
 
 	writeJSON(w, s.logger, nethttp.StatusOK, view)
 }
+
+// handleDetectServiceEnv proposes an env block from the service's compose
+// files. ?path= checks a given file instead. Nothing is saved.
+func (s *Server) handleDetectServiceEnv(w nethttp.ResponseWriter, r *nethttp.Request) {
+	detection, err := s.onboarding.DetectEnv(r.Context(), r.PathValue("id"), r.URL.Query().Get("path"))
+	if err != nil {
+		writeServiceError(w, s.logger, err, "failed to detect the env file")
+
+		return
+	}
+
+	writeJSON(w, s.logger, nethttp.StatusOK, detection)
+}

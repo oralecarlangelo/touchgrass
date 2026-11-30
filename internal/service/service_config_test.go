@@ -218,3 +218,29 @@ func TestOnboardingDraftRecreateScripts(t *testing.T) {
 		})
 	}
 }
+
+func TestOnboardingSaveEnvConfigKeepsStrategyKeys(t *testing.T) {
+	t.Parallel()
+
+	onboarding, audit, _, id := configFixture(t)
+	ctx := context.Background()
+	env := model.EnvConfig{
+		Target:  model.EnvTarget{Path: "/srv/app/.env"},
+		ReadCmd: "sudo -n /opt/touchgrass/scripts/env-file.sh read /srv/app/.env", Sudo: true,
+	}
+
+	if err := onboarding.SaveEnvConfig(ctx, id, env, testAdminActor); err != nil {
+		t.Fatalf("SaveEnvConfig() error = %v", err)
+	}
+
+	view, err := onboarding.Config(ctx, id)
+	if err != nil {
+		t.Fatalf("Config() error = %v", err)
+	}
+
+	if !strings.Contains(string(view.Config), `"deploy_script"`) || !strings.Contains(string(view.Config), "env-file.sh read") {
+		t.Errorf("config = %s, want strategy keys kept and the env block saved", view.Config)
+	}
+
+	requireSavedEnv(t, onboarding, audit, id)
+}

@@ -86,6 +86,13 @@ export function withEnvField(config: ConfigObject, field: EnvTextField | 'sudo',
   return { ...config, env };
 }
 
+// withEnvBlock replaces the env block with a detected one, keeping every
+// other key. Empty strings from the detector are kept so the form shows
+// every field.
+export function withEnvBlock(config: ConfigObject, env: Record<string, unknown>): ConfigObject {
+  return { ...config, env: { ...env } };
+}
+
 // envFormProblems lists client-side checks that mirror the server's, so
 // an admin sees a mistake before saving. The server stays authoritative.
 export function envFormProblems(form: EnvForm): string[] {

@@ -770,6 +770,58 @@ paths:
               schema: { $ref: '#/components/schemas/ServiceConfig' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '404': { description: Unknown service id }
+  /services/{id}/config/detect:
+    get:
+      x-touchgrass-capability: services.manage
+      x-touchgrass-scope: fleet
+      operationId: detectServiceEnv
+      tags: [services]
+      summary: Propose an env block from the service's compose files
+      description: |
+        Reads the `env_file` entries of the compose files the service's
+        containers came from (`com.docker.compose.project.config_files`,
+        else the default names in `compose_dir`), expanding
+        `${VAR:-default}` from the project's `.env`. A target this user
+        cannot read or write gets `read_cmd`/`write_cmd` through the
+        shipped `env-file.sh` adapter, plus the exact one-time install and
+        sudoers lines in `setup`. Detection reads no env values and saves
+        nothing.
+      parameters:
+        - $ref: '#/components/parameters/ServicePath'
+        - name: path
+          in: query
+          description: Check this absolute path instead of scanning compose files.
+          schema: { type: string }
+      responses:
+        '200':
+          description: Detection result
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [candidates, suggested, setup, warnings]
+                properties:
+                  candidates:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        path: { type: string }
+                        source: { type: string }
+                        exists: { type: boolean }
+                        readable: { type: boolean }
+                        writable: { type: boolean }
+                        owner: { type: string }
+                        mode: { type: string }
+                  suggested:
+                    oneOf:
+                      - type: object
+                        additionalProperties: true
+                      - type: 'null'
+                  setup: { type: array, items: { type: string } }
+                  warnings: { type: array, items: { type: string } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { description: Unknown service id }
   /services/{id}/metrics:
     get:
       x-touchgrass-capability: metrics.read

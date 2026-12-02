@@ -211,3 +211,126 @@ func TestMigration0019PreservesLegacyFleetSamples(t *testing.T) {
 		t.Errorf("legacy sample = (%q, %v), want preserved name and null container id", name, containerID)
 	}
 }
+
+func TestContainerMetricsMigrationLeavesExistingSampleTimeUnknown(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	db := openMigratedThrough(t, "0031")
+	at := formatTime(time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC))
+
+	if _, err := db.sql.ExecContext(ctx, `INSERT INTO container_instances
+		(container_id, name, state, first_seen_at, last_seen_at, updated_at, cpu_percent)
+		VALUES ('api-old', 'api-1', 'running', ?, ?, ?, 7)`, at, at, at); err != nil {
+		t.Fatal(err)
+	}
+
+	applied, err := db.MigrateUp(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(applied) != 1 || applied[0] != "0032" {
+		t.Fatalf("applied migrations = %v, want [0032]", applied)
+	}
+
+	legacy, err := NewContainerStore(db).Get(ctx, "api-old")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if legacy.SampledAt != nil || legacy.CPUPercent == nil || *legacy.CPUPercent != 7 {
+		t.Fatalf("legacy metrics = %+v, want existing CPU with unknown sample time", legacy)
+	}
+}
+
+func TestContainerMetricsSampleTimeFollowsMeasurementsNotInventory(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	db := openTestDB(t)
+	containers := NewContainerStore(db)
+	fleet := NewFleetStore(db)
+	sampledAt := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+	instance := model.ContainerInstance{ID: "api-original", Name: "api-1", State: "running"}
+
+	reconcile := func(instance model.ContainerInstance, at time.Time) {
+		t.Helper()
+
+		if err := containers.Reconcile(ctx, model.InventoryBatch{
+			ObservedAt: at, Complete: true, Instances: []model.ContainerInstance{instance},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reconcile(instance, sampledAt.Add(-time.Second))
+
+	sample := model.ContainerSample{
+		ContainerID: instance.ID, ContainerName: instance.Name, State: instance.State,
+		SampledAt: sampledAt, CPUPercent: 30, MemBytes: 4096,
+	}
+	insert := func() {
+		t.Helper()
+
+		if err := fleet.InsertContainer(ctx, sample); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert()
+
+	heartbeatAt := sampledAt.Add(time.Minute)
+	reconcile(instance, heartbeatAt)
+
+	got := requireFleetContainer(t, containers, instance.ID)
+	if !got.LastSeenAt.Equal(heartbeatAt) {
+		t.Fatalf("last seen = %v, want %v", got.LastSeenAt, heartbeatAt)
+	}
+
+	assertFleetMetrics(t, got, sample)
+
+	sample.SampledAt = heartbeatAt.Add(time.Second)
+	sample.CPUPercent = 41
+
+	insert()
+	assertFleetMetrics(t, requireFleetContainer(t, containers, instance.ID), sample)
+
+	// The same name with a new Docker ID must not inherit the old metrics.
+	replacement := instance
+	replacement.ID = "api-replacement"
+	reconcile(replacement, heartbeatAt.Add(2*time.Second))
+	assertNoFleetMetrics(t, requireFleetContainer(t, containers, replacement.ID))
+
+	instance.State = "exited"
+	reconcile(instance, heartbeatAt.Add(3*time.Second))
+	assertNoFleetMetrics(t, requireFleetContainer(t, containers, instance.ID))
+}
+
+func requireFleetContainer(t *testing.T, containers *ContainerStore, id string) model.ContainerInstance {
+	t.Helper()
+
+	got, err := containers.Get(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return got
+}
+
+func assertFleetMetrics(t *testing.T, got model.ContainerInstance, sample model.ContainerSample) {
+	t.Helper()
+
+	if got.SampledAt == nil || !got.SampledAt.Equal(sample.SampledAt) ||
+		got.CPUPercent == nil || *got.CPUPercent != sample.CPUPercent ||
+		got.MemBytes == nil || *got.MemBytes != sample.MemBytes {
+		t.Fatalf("sample time = %v, CPU = %v, memory = %v, want corresponding metrics from %v",
+			got.SampledAt, got.CPUPercent, got.MemBytes, sample.SampledAt)
+	}
+}
+
+func assertNoFleetMetrics(t *testing.T, got model.ContainerInstance) {
+	t.Helper()
+
+	if got.SampledAt != nil || got.CPUPercent != nil || got.MemBytes != nil {
+		t.Fatalf("metrics = %+v, want nil", got)
+	}
+}

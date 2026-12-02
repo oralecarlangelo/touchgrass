@@ -319,3 +319,66 @@ func seedContainerInventory(t *testing.T, db *store.DB, batch model.InventoryBat
 		t.Fatalf("Reconcile() error = %v", err)
 	}
 }
+
+func TestFleetCPUAndContainerDetailReturnMetricSampleTime(t *testing.T) {
+	t.Parallel()
+
+	server, db := fullTestServer(t)
+	sampledAt := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+
+	const id = "api-sampled"
+
+	instance := model.ContainerInstance{ID: id, Name: "api-1", State: "running"}
+	inventory := model.InventoryBatch{
+		ObservedAt: sampledAt, Complete: true, Instances: []model.ContainerInstance{instance},
+	}
+	seedContainerInventory(t, db, inventory)
+
+	if err := store.NewFleetStore(db).InsertContainer(t.Context(), model.ContainerSample{
+		ContainerID: id, ContainerName: instance.Name, State: instance.State,
+		SampledAt: sampledAt, CPUPercent: 80, MemBytes: 4096,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	inventory.ObservedAt = sampledAt.Add(time.Minute)
+	seedContainerInventory(t, db, inventory)
+
+	status, body := doRequest(t, server, nethttp.MethodGet, "/api/system/containers?sort=cpu&limit=1", "")
+	if status != nethttp.StatusOK {
+		t.Fatalf("fleet status = %d, want 200 (body: %s)", status, body)
+	}
+
+	var fleet containerListResponse
+	if err := json.Unmarshal(body, &fleet); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(fleet.Containers) != 1 {
+		t.Fatalf("fleet containers = %d, want 1", len(fleet.Containers))
+	}
+
+	assertFleetMetricSample(t, fleet.Containers[0], sampledAt)
+
+	status, body = doRequest(t, server, nethttp.MethodGet, "/api/system/containers/"+id, "")
+	if status != nethttp.StatusOK {
+		t.Fatalf("detail status = %d, want 200 (body: %s)", status, body)
+	}
+
+	var detail containerDetailResponse
+	if err := json.Unmarshal(body, &detail); err != nil {
+		t.Fatal(err)
+	}
+
+	assertFleetMetricSample(t, detail.Container, sampledAt)
+}
+
+func assertFleetMetricSample(t *testing.T, item containerListItem, sampledAt time.Time) {
+	t.Helper()
+
+	if item.ID != "api-sampled" || item.SampledAt == nil || !item.SampledAt.Equal(sampledAt) ||
+		item.LastSeenAt == nil || !item.LastSeenAt.Equal(sampledAt.Add(time.Minute)) ||
+		item.CPUPercent == nil || *item.CPUPercent != 80 {
+		t.Fatalf("container metrics = %+v, want actual sample time and newer inventory time", item)
+	}
+}

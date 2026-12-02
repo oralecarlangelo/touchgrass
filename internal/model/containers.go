@@ -69,6 +69,7 @@ type ContainerInstance struct {
 	MemBytes                 *uint64                 `json:"mem_bytes"`
 	MemLimit                 *uint64                 `json:"mem_limit"`
 	Restarts                 *int                    `json:"restarts"`
+	SampledAt                *time.Time              `json:"sampled_at,omitempty"`
 }
 
 // InventoryBatch is one reconciliation result. Only a complete batch is

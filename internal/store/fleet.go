@@ -88,13 +88,14 @@ func insertContainerSample(ctx context.Context, tx *sql.Tx, sample model.Contain
 		managed = 1
 	}
 
+	sampledAt := formatTime(sample.SampledAt)
 	_, err := tx.ExecContext(ctx,
 		`INSERT INTO container_samples (sampled_at, container_id, container_name, project,
 		  managed, service_id, state, cpu_percent, mem_bytes, mem_limit,
 		  restarts)
 		 VALUES (?, CASE WHEN EXISTS (SELECT 1 FROM container_instances WHERE container_id = ?)
 		 THEN ? ELSE NULL END, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		formatTime(sample.SampledAt), sample.ContainerID, sample.ContainerID, sample.ContainerName, sample.Project,
+		sampledAt, sample.ContainerID, sample.ContainerID, sample.ContainerName, sample.Project,
 		managed, sample.ServiceID, sample.State, sample.CPUPercent,
 		sample.MemBytes, sample.MemLimit, sample.Restarts,
 	)
@@ -107,10 +108,10 @@ func insertContainerSample(ctx context.Context, tx *sql.Tx, sample model.Contain
 	}
 
 	if _, err := tx.ExecContext(ctx, `UPDATE container_instances SET
-		cpu_percent = ?, mem_bytes = ?, mem_limit = ?, restarts = ?, updated_at = ?
+		cpu_percent = ?, mem_bytes = ?, mem_limit = ?, restarts = ?, metrics_sampled_at = ?, updated_at = ?
 		WHERE container_id = ? AND current = 1 AND state = 'running'`,
 		sample.CPUPercent, sample.MemBytes, sample.MemLimit, sample.Restarts,
-		formatTime(sample.SampledAt), sample.ContainerID); err != nil {
+		sampledAt, sampledAt, sample.ContainerID); err != nil {
 		return fmt.Errorf("updating live container metrics: %w", err)
 	}
 

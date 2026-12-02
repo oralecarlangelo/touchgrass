@@ -398,7 +398,7 @@ export default function FleetScreen({
                           {timeAgo(container.sampled_at)}
                         </time>
                       ) : 'Sample time unavailable'}
-                      {(!container.current || runtimeSampleStale(container.sampled_at, Date.now())
+                      {(!container.current || !container.present || runtimeSampleStale(container.sampled_at, Date.now())
                         || (showingTopPage && (containersError !== null || freshness?.stale === true))) && ' · Stale'}
                     </span>
                     <span className="shrink-0 font-mono">{container.cpu_percent?.toFixed(1)}%</span>
@@ -602,9 +602,7 @@ export default function FleetScreen({
                               )}
                             </TableCell>
                             <TableCell className="text-muted-foreground hidden text-right text-xs md:table-cell">
-                              {container.sampled_at === undefined && container.last_seen_at === undefined
-                                ? 'n/a'
-                                : timeAgo(container.sampled_at ?? container.last_seen_at ?? '')}
+                              {container.sampled_at === undefined ? 'n/a' : timeAgo(container.sampled_at)}
                             </TableCell>
                             <TableCell className="text-right">
                               {!container.managed ? (

@@ -46,6 +46,7 @@ import {
   type PerformanceFilters,
 } from '@/lib/api.ts';
 import { formatBytes, formatDuration } from '@/lib/format.ts';
+import { runtimeSampleStale } from '@/lib/heartbeat.ts';
 import { investigationHref } from '@/lib/investigation.ts';
 import { usePanelRead } from '@/lib/use-panel-read.ts';
 
@@ -106,7 +107,7 @@ function selectedFilters(serviceId: string, hours: number, windowEnd: number): P
   };
 }
 
-function ContainerMetrics({ metrics }: { metrics: Metric[] | null }) {
+function ContainerMetrics({ metrics, stale, asOf }: { metrics: Metric[] | null; stale: boolean; asOf: number }) {
   const [container, setContainer] = useState('all');
   const containers = useMemo(
     () => [...new Set((metrics ?? []).map((metric) => metric.container_name))].sort(),
@@ -160,7 +161,7 @@ function ContainerMetrics({ metrics }: { metrics: Metric[] | null }) {
         <CardHeader className="flex flex-row items-center justify-between gap-3">
           <div>
             <CardTitle className="text-sm font-medium">Container CPU / memory</CardTitle>
-            <CardDescription>Existing 30-second runtime samples.</CardDescription>
+            <CardDescription>100% CPU represents one core. Samples are collected every 30 seconds.</CardDescription>
           </div>
           <Select value={container} onValueChange={setContainer}>
             <SelectTrigger className="w-48" aria-label="Container filter">
@@ -215,6 +216,7 @@ function ContainerMetrics({ metrics }: { metrics: Metric[] | null }) {
                   <TableRow>
                     <TableHead>Container</TableHead>
                     <TableHead className="text-right">CPU</TableHead>
+                    <TableHead>Sample time</TableHead>
                     <TableHead className="text-right">Memory</TableHead>
                     <TableHead className="text-right">Restarts</TableHead>
                     <TableHead className="text-right">Uptime</TableHead>
@@ -229,6 +231,12 @@ function ContainerMetrics({ metrics }: { metrics: Metric[] | null }) {
                         <TableCell className="font-medium">{sample.container_name}</TableCell>
                         <TableCell className="text-right font-mono text-xs">
                           {sample.cpu_percent.toFixed(1)}%
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap text-xs">
+                          <time dateTime={sample.sampled_at}>{new Date(sample.sampled_at).toLocaleString()}</time>
+                          {(stale || runtimeSampleStale(sample.sampled_at, asOf)) && (
+                            <span className="text-muted-foreground ml-2">Stale</span>
+                          )}
                         </TableCell>
                         <TableCell className="text-right font-mono text-xs">
                           {formatBytes(sample.mem_bytes)}
@@ -342,7 +350,7 @@ export default function PerformanceTab({
       ) : summary.loading ? <PerformanceSummarySkeleton /> : null}
 
       <PanelError name="container metrics" error={metrics.error} retry={metrics.retry} />
-      {(metrics.loading || metrics.data !== null) && <ContainerMetrics metrics={metrics.data} />}
+      {(metrics.loading || metrics.data !== null) && <ContainerMetrics metrics={metrics.data} stale={metrics.error !== null} asOf={Date.now()} />}
 
       <DetailsPanel title="Timeline" description="Compare service events over time" onChange={setTimelineOpen}>
         <PanelError name="timeline" error={timeline.error} retry={timeline.retry} />

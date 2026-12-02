@@ -670,6 +670,16 @@ paths:
                   services:
                     type: array
                     items: { $ref: '#/components/schemas/ServiceView' }
+                  freshness:
+                    type: object
+                    properties:
+                      observed_at: { type: ['string', 'null'], format: date-time }
+                      complete: { type: boolean }
+                      stale: { type: boolean }
+                      expired:
+                        type: boolean
+                        description: The last observation exceeded the collection age limit.
+                      last_error_category: { type: string }
     post:
       x-touchgrass-capability: services.manage
       x-touchgrass-scope: fleet
@@ -3445,6 +3455,16 @@ components:
         strategy: { type: string, enum: [bluegreen, recreate, unknown] }
         live_color: { type: string }
         health: { type: string, enum: [healthy, unhealthy, unknown] }
+        health_probe_configured: { type: boolean }
+        health_probe:
+          type: object
+          description: Latest HTTP probe evidence for the configured recreate service or live blue-green color. The container runtime state is reported separately.
+          required: [checked_at, duration_ms]
+          properties:
+            checked_at: { type: string, format: date-time }
+            duration_ms: { type: integer, minimum: 0 }
+            status_code: { type: integer }
+            failure: { type: string, enum: [canceled, timeout, connection_refused, dns_failed, request_failed] }
         colors:
           type: array
           items:

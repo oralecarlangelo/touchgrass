@@ -3,6 +3,7 @@ package model
 
 import (
 	"encoding/json"
+	"time"
 )
 
 // Strategy is a deploy strategy.
@@ -103,13 +104,15 @@ type ServiceSuggestion struct {
 
 // ServiceView is the API representation of a service with live state.
 type ServiceView struct {
-	ID         string          `json:"id"`
-	Name       string          `json:"name"`
-	Strategy   Strategy        `json:"strategy"`
-	LiveColor  string          `json:"live_color"`
-	Health     Health          `json:"health"`
-	Colors     []ColorView     `json:"colors"`
-	Containers []ContainerView `json:"containers"`
+	ID                    string           `json:"id"`
+	Name                  string           `json:"name"`
+	Strategy              Strategy         `json:"strategy"`
+	LiveColor             string           `json:"live_color"`
+	Health                Health           `json:"health"`
+	HealthProbeConfigured *bool            `json:"health_probe_configured,omitempty"`
+	HealthProbe           *HealthProbeView `json:"health_probe,omitempty"`
+	Colors                []ColorView      `json:"colors"`
+	Containers            []ContainerView  `json:"containers"`
 }
 
 // ColorView is one blue/green color with its direct probe result.
@@ -119,6 +122,14 @@ type ColorView struct {
 	Health    Health `json:"health"`
 	Target    string `json:"target"`
 	HealthURL string `json:"health_url"`
+}
+
+// HealthProbeView is safe evidence from the HTTP check that produced service health.
+type HealthProbeView struct {
+	CheckedAt  time.Time `json:"checked_at"`
+	DurationMS int64     `json:"duration_ms"`
+	StatusCode int       `json:"status_code,omitempty"`
+	Failure    string    `json:"failure,omitempty"`
 }
 
 // ContainerView is one managed container.

@@ -4,11 +4,14 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/oralecarlangelo/touchgrass/internal/docker"
@@ -66,6 +69,7 @@ type InventoryState struct {
 	LastError  string
 	Complete   bool
 	Stale      bool
+	Expired    bool
 }
 
 // NewInventory builds an Inventory.
@@ -162,15 +166,12 @@ func (in *Inventory) cachedState(defs []model.Service) InventoryState {
 	}
 
 	complete := snapshot.complete && !missing
-	stale := snapshot.observedAt.IsZero() || snapshot.lastError != "" || !complete
-
-	if snapshot.maxAge > 0 && time.Since(snapshot.observedAt) > snapshot.maxAge {
-		stale = true
-	}
+	expired := snapshot.maxAge > 0 && !snapshot.observedAt.IsZero() && time.Since(snapshot.observedAt) > snapshot.maxAge
+	stale := snapshot.observedAt.IsZero() || snapshot.lastError != "" || !complete || expired
 
 	return InventoryState{
 		Services: views, ObservedAt: snapshot.observedAt, LastError: snapshot.lastError,
-		Complete: complete, Stale: stale,
+		Complete: complete, Stale: stale, Expired: expired,
 	}
 }
 
@@ -291,33 +292,37 @@ func (in *Inventory) blueGreenView(
 		in.logger.Debug("skipping probe for stopped idle color", "service", def.ID, "color", color.name)
 	}
 
-	results := in.probeAll(ctx, urls)
+	results := in.probeAll(ctx, def.ID, urls)
 
 	colors := []model.ColorView{
 		{
 			Name:      colorBlue,
 			Live:      live == colorBlue,
-			Health:    colorHealth(results[cfg.BlueURL]),
+			Health:    colorHealth(results[cfg.BlueURL].result),
 			Target:    cfg.BlueTarget,
 			HealthURL: cfg.BlueURL,
 		},
 		{
 			Name:      colorGreen,
 			Live:      live == colorGreen,
-			Health:    colorHealth(results[cfg.GreenURL]),
+			Health:    colorHealth(results[cfg.GreenURL].result),
 			Target:    cfg.GreenTarget,
 			HealthURL: cfg.GreenURL,
 		},
 	}
 
+	probeConfigured := cfg.BlueURL != "" || cfg.GreenURL != ""
+
 	return model.ServiceView{
-		ID:         def.ID,
-		Name:       def.Name,
-		Strategy:   def.Strategy,
-		LiveColor:  live,
-		Health:     serviceHealth(live, results[cfg.BlueURL], results[cfg.GreenURL]),
-		Colors:     colors,
-		Containers: matchContainers(def, []string{cfg.BlueService, cfg.GreenService}, containers),
+		ID:                    def.ID,
+		Name:                  def.Name,
+		Strategy:              def.Strategy,
+		LiveColor:             live,
+		Health:                serviceHealth(live, results[cfg.BlueURL].result, results[cfg.GreenURL].result),
+		HealthProbeConfigured: &probeConfigured,
+		HealthProbe:           liveHealthProbe(live, results[cfg.BlueURL], results[cfg.GreenURL]),
+		Colors:                colors,
+		Containers:            matchContainers(def, []string{cfg.BlueService, cfg.GreenService}, containers),
 	}, nil
 }
 
@@ -333,26 +338,26 @@ func (in *Inventory) recreateView(
 		return model.ServiceView{}, fmt.Errorf("service %q has invalid recreate config: %w", def.ID, err)
 	}
 
-	health := model.HealthHealthy
+	health := model.HealthUnknown
+	probeConfigured := cfg.HealthURL != ""
 
-	result, err := in.prober.Check(ctx, cfg.HealthURL)
-	if err != nil {
-		in.logger.Warn("health probe failed", "service", def.ID, "url", cfg.HealthURL, "error", err)
-		in.probeIssue.Store(true)
+	var observation healthObservation
 
-		health = model.HealthUnhealthy
-	} else if !result.Healthy {
-		health = model.HealthUnhealthy
+	if probeConfigured {
+		observation = in.checkHealth(ctx, def.ID, cfg.HealthURL)
+		health = colorHealth(observation.result)
 	}
 
 	return model.ServiceView{
-		ID:         def.ID,
-		Name:       def.Name,
-		Strategy:   def.Strategy,
-		LiveColor:  "",
-		Health:     health,
-		Colors:     []model.ColorView{},
-		Containers: matchContainers(def, []string{cfg.Service}, containers),
+		ID:                    def.ID,
+		Name:                  def.Name,
+		Strategy:              def.Strategy,
+		LiveColor:             "",
+		Health:                health,
+		HealthProbeConfigured: &probeConfigured,
+		HealthProbe:           observation.detail,
+		Colors:                []model.ColorView{},
+		Containers:            matchContainers(def, []string{cfg.Service}, containers),
 	}, nil
 }
 
@@ -382,8 +387,8 @@ func (in *Inventory) liveColor(def model.Service, cfg model.BlueGreenConfig) str
 }
 
 // probeAll probes urls concurrently. Failures log and read as unhealthy.
-func (in *Inventory) probeAll(ctx context.Context, urls []string) map[string]probe.Result {
-	results := make(map[string]probe.Result, len(urls))
+func (in *Inventory) probeAll(ctx context.Context, serviceID string, urls []string) map[string]healthObservation {
+	results := make(map[string]healthObservation, len(urls))
 
 	var (
 		mutex sync.Mutex
@@ -392,14 +397,10 @@ func (in *Inventory) probeAll(ctx context.Context, urls []string) map[string]pro
 
 	for _, target := range urls {
 		group.Go(func() {
-			result, err := in.prober.Check(ctx, target)
-			if err != nil {
-				in.logger.Warn("health probe failed", "url", target, "error", err)
-				in.probeIssue.Store(true)
-			}
+			observation := in.checkHealth(ctx, serviceID, target)
 
 			mutex.Lock()
-			results[target] = result
+			results[target] = observation
 			mutex.Unlock()
 		})
 	}
@@ -407,6 +408,65 @@ func (in *Inventory) probeAll(ctx context.Context, urls []string) map[string]pro
 	group.Wait()
 
 	return results
+}
+
+type healthObservation struct {
+	result probe.Result
+	detail *model.HealthProbeView
+}
+
+func (in *Inventory) checkHealth(ctx context.Context, serviceID, target string) healthObservation {
+	started := time.Now()
+	result, err := in.prober.Check(ctx, target)
+	checked := time.Now()
+
+	detail := &model.HealthProbeView{
+		CheckedAt:  checked.UTC(),
+		DurationMS: checked.Sub(started).Milliseconds(),
+		StatusCode: result.StatusCode,
+	}
+
+	if err != nil {
+		detail.Failure = healthProbeFailure(err)
+
+		in.probeIssue.Store(true)
+		in.logger.Warn("health probe failed", "service", serviceID, "failure", detail.Failure, "duration_ms", detail.DurationMS)
+
+		result = probe.Result{}
+	}
+
+	return healthObservation{result: result, detail: detail}
+}
+
+func healthProbeFailure(err error) string {
+	var (
+		netErr net.Error
+		dnsErr *net.DNSError
+	)
+
+	switch {
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()):
+		return "timeout"
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "connection_refused"
+	case errors.As(err, &dnsErr):
+		return "dns_failed"
+	default:
+		return "request_failed"
+	}
+}
+
+func liveHealthProbe(live string, blue, green healthObservation) *model.HealthProbeView {
+	switch live {
+	case colorBlue:
+		return blue.detail
+	case colorGreen:
+		return green.detail
+	default:
+		return nil
+	}
 }
 
 // colorHealth maps one color probe to health.

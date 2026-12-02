@@ -29,6 +29,7 @@ export type ServiceTab =
 
 export default function ServiceWorkspace({
   service,
+  serviceStatusStale = false,
   onBack,
   onServiceChanged,
   onUnauthorized,
@@ -38,6 +39,7 @@ export default function ServiceWorkspace({
   onTabChange,
 }: {
   service: ServiceView;
+  serviceStatusStale?: boolean;
   onBack: () => void;
   onServiceChanged: () => void;
   onUnauthorized: () => void;
@@ -61,14 +63,12 @@ export default function ServiceWorkspace({
         <h1 className="text-lg font-semibold tracking-tight">{service.name}</h1>
         <Badge
           variant={
-            service.health === 'healthy'
-              ? 'default'
-              : service.health === 'unknown'
-                ? 'secondary'
-                : 'destructive'
+            serviceStatusStale || service.health === 'unknown'
+              ? 'secondary'
+              : service.health === 'healthy' ? 'default' : 'destructive'
           }
         >
-          {service.health}
+          HTTP probe: {serviceStatusStale ? `stale (${service.health})` : service.health}
         </Badge>
         <span className="text-muted-foreground text-sm">
           {service.strategy}
@@ -98,7 +98,7 @@ export default function ServiceWorkspace({
         <Suspense fallback={<p className="text-muted-foreground py-6 text-sm" role="status">Loading tab…</p>}>
           <TabsContent value="overview">
             {tab === 'overview' && (
-              <OverviewTab service={service} onUnauthorized={onUnauthorized} />
+              <OverviewTab service={service} statusStale={serviceStatusStale} onUnauthorized={onUnauthorized} />
             )}
           </TabsContent>
           <TabsContent value="deploys">

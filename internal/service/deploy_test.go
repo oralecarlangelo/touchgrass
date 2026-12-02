@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/oralecarlangelo/touchgrass/internal/docker"
 	"github.com/oralecarlangelo/touchgrass/internal/model"
@@ -27,17 +29,23 @@ func (s stubLister) List(_ context.Context) ([]docker.Container, error) {
 
 // stubProber is a fake Prober.
 type stubProber struct {
-	healthy map[string]bool
-	err     error
+	healthy    map[string]bool
+	statusCode int
+	failTarget string
+	err        error
 }
 
 func (s stubProber) Check(_ context.Context, target string) (probe.Result, error) {
-	if s.err != nil {
+	if s.err != nil && (s.failTarget == "" || s.failTarget == target) {
 		return probe.Result{}, s.err
 	}
 
 	if s.healthy[target] {
 		return probe.Result{Healthy: true, StatusCode: 200}, nil
+	}
+
+	if s.statusCode != 0 {
+		return probe.Result{StatusCode: s.statusCode}, nil
 	}
 
 	return probe.Result{Healthy: false, StatusCode: 500}, nil
@@ -256,6 +264,57 @@ func assertInventoryCalls(t *testing.T, io *countingInventoryIO, wantLists, want
 	}
 }
 
+func TestServiceSnapshotProbeFailureDoesNotExpireOtherServices(t *testing.T) {
+	t.Parallel()
+
+	prober := stubProber{
+		healthy:    map[string]bool{"http://127.0.0.1:3000": true},
+		failTarget: "http://127.0.0.1:3002/health",
+		err:        context.DeadlineExceeded,
+	}
+	inv := testInventory(t, stubLister{containers: testContainers()}, prober)
+
+	if err := inv.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	state, err := inv.CachedServices(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if state.Complete || !state.Stale || state.Expired {
+		t.Fatalf("fresh partial inventory = %+v, want incomplete and unexpired", state)
+	}
+
+	views := make(map[string]model.ServiceView, len(state.Services))
+	for _, view := range state.Services {
+		views[view.ID] = view
+	}
+
+	timedOut := views["admin-fe"]
+	if timedOut.HealthProbe == nil || timedOut.HealthProbe.Failure != "timeout" {
+		t.Fatalf("probe = %+v, want current timeout", timedOut.HealthProbe)
+	}
+
+	healthy := views[testServiceFE]
+	if healthy.Health != model.HealthHealthy || len(healthy.Containers) != 1 {
+		t.Fatalf("healthy neighbor = %+v, want current healthy running service", healthy)
+	}
+
+	inv.snapshot.maxAge = time.Minute
+	inv.snapshot.observedAt = time.Now().Add(-2 * time.Minute)
+
+	state, err = inv.CachedServices(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !state.Expired {
+		t.Fatal("aged partial inventory should be expired")
+	}
+}
+
 func TestRefreshPreservesLastGoodSnapshotOnFailure(t *testing.T) {
 	t.Parallel()
 
@@ -320,6 +379,53 @@ func TestServicesBlueGreen(t *testing.T) {
 	}
 }
 
+func TestServicesRecreateProbeHTTPFailureWithRunningContainer(t *testing.T) {
+	t.Parallel()
+
+	lister := stubLister{containers: testContainers()}
+	inv := testInventory(t, lister, stubProber{statusCode: http.StatusNotFound})
+	view := serviceViews(t, inv)[testServiceFE]
+
+	if view.Health != model.HealthUnhealthy || view.HealthProbe == nil || view.HealthProbe.StatusCode != http.StatusNotFound {
+		t.Fatalf("service health = %q, probe = %+v, want HTTP 404", view.Health, view.HealthProbe)
+	}
+
+	if len(view.Containers) != 1 || view.Containers[0].State != testRunningState {
+		t.Fatalf("containers = %+v, want running runtime despite probe failure", view.Containers)
+	}
+}
+
+func TestRecreateViewWithoutConfiguredHealthProbe(t *testing.T) {
+	t.Parallel()
+
+	io := &recordingProber{}
+	inv := testInventory(t, stubLister{}, io)
+	def := model.Service{ID: "billing", Config: []byte(`{"service":"worker"}`)}
+
+	view, err := inv.recreateView(t.Context(), def, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if view.Health != model.HealthUnknown || view.HealthProbe != nil ||
+		view.HealthProbeConfigured == nil || *view.HealthProbeConfigured || len(io.targets) != 0 {
+		t.Fatalf("service view = %+v, probe calls = %d, want no configured probe", view, len(io.targets))
+	}
+}
+
+func TestServicesRecreateProbeTimeout(t *testing.T) {
+	t.Parallel()
+
+	prober := stubProber{err: context.DeadlineExceeded}
+	inv := testInventory(t, stubLister{containers: testContainers()}, prober)
+	view := serviceViews(t, inv)[testServiceFE]
+
+	if view.Health != model.HealthUnhealthy || view.HealthProbe == nil ||
+		view.HealthProbe.Failure != "timeout" || view.HealthProbe.StatusCode != 0 {
+		t.Fatalf("service health = %q, probe = %+v, want timeout", view.Health, view.HealthProbe)
+	}
+}
+
 func TestServicesRecreate(t *testing.T) {
 	t.Parallel()
 
@@ -335,6 +441,12 @@ func TestServicesRecreate(t *testing.T) {
 
 	if fe.Health != model.HealthUnhealthy {
 		t.Errorf("admin-fe health = %q, want unhealthy (stubbed down)", fe.Health)
+	}
+
+	if fe.HealthProbe == nil || fe.HealthProbe.StatusCode != http.StatusInternalServerError ||
+		fe.HealthProbe.Failure != "" || fe.HealthProbe.CheckedAt.IsZero() ||
+		fe.HealthProbe.DurationMS < 0 {
+		t.Errorf("admin-fe HTTP probe = %+v, want timed HTTP 500 observation", fe.HealthProbe)
 	}
 
 	if fe.Colors == nil || fe.Containers == nil {

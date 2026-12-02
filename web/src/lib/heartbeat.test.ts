@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { inventoryHeartbeat, snapshotHeartbeat } from './heartbeat.ts';
+import { inventoryHeartbeat, runtimeSampleStale, serviceSnapshotStale, snapshotHeartbeat } from './heartbeat.ts';
 
 const observedAt = '2026-11-27T05:00:00Z';
 
@@ -19,5 +19,23 @@ describe('monitoring heartbeat labels', () => {
       .toEqual({ state: 'unavailable', timeLabel: 'Last attempt' });
     expect(inventoryHeartbeat({ ...inventory, complete: true, stale: true }))
       .toEqual({ state: 'stale', timeLabel: 'Last successful sample' });
+  });
+});
+
+describe('service probe and runtime freshness', () => {
+  const partial = { observed_at: observedAt, complete: false, stale: true, expired: false };
+
+  it('keeps fresh evidence from both services when one probe makes the inventory incomplete', () => {
+    expect(serviceSnapshotStale(partial, false, true)).toBe(false);
+    expect(serviceSnapshotStale({ ...partial, expired: true }, false, true)).toBe(true);
+    expect(serviceSnapshotStale({ ...partial, last_error_category: 'collection_failed' }, false, true)).toBe(true);
+    expect(serviceSnapshotStale(partial, true, true)).toBe(true);
+    expect(serviceSnapshotStale(partial, false, false)).toBe(true);
+  });
+
+  it('ages retained runtime samples independently of the selected page', () => {
+    expect(runtimeSampleStale(observedAt, Date.parse(observedAt) + 90_001)).toBe(true);
+    expect(runtimeSampleStale(observedAt, Date.parse(observedAt) + 60_000)).toBe(false);
+    expect(runtimeSampleStale(undefined, Date.parse(observedAt))).toBe(false);
   });
 });

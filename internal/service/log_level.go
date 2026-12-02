@@ -2,18 +2,33 @@ package service
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/oralecarlangelo/touchgrass/internal/model"
 )
 
-// ParseLogLevel classifies a line from its stream and message. Error
-// markers win, then warn, then debug; stderr with no markers is warn
-// (conventionally warnings and errors), everything else is info. The
-// match is a case-insensitive substring on purpose: container logs are
-// free text (NestJS `[Nest] ... ERROR [ctx]`, Go `level=error`, plain
-// prose), and a word-boundary parser would miss half of them.
+var (
+	nestPrefix = regexp.MustCompile(`^\[Nest\]\s+\d+\s+-\s+[^\r\n]*?\s+(LOG|WARN|ERROR|FATAL|DEBUG|VERBOSE)\s+\[[^\]]+\]`)
+	ansiColor  = regexp.MustCompile(`\x1b\[[0-9;]*m`)
+)
+
+// ParseLogLevel honors a NestJS header before falling back to message and stream heuristics.
 func ParseLogLevel(stream, line string) string {
+	if strings.Contains(line, "[Nest]") {
+		if prefix := nestPrefix.FindStringSubmatch(ansiColor.ReplaceAllString(line, "")); prefix != nil {
+			switch prefix[1] {
+			case "ERROR", "FATAL":
+				return model.LogLevelError
+			case "WARN":
+				return model.LogLevelWarn
+			case "DEBUG", "VERBOSE":
+				return model.LogLevelDebug
+			default:
+				return model.LogLevelInfo
+			}
+		}
+	}
 	lowered := strings.ToLower(line)
 
 	for _, marker := range errorMarkers {

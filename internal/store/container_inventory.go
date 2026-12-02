@@ -19,7 +19,7 @@ var ErrContainerNotFound = errors.New("store: container not found")
 const containerColumns = `container_id, name, image, image_id, state, status,
 	compose_project, compose_service, service_id, classification, current, present,
 	first_seen_at, last_seen_at, absent_at, image_fingerprint,
-	configuration_fingerprint, inspection_json, cpu_percent, mem_bytes, mem_limit, restarts`
+	configuration_fingerprint, inspection_json, cpu_percent, mem_bytes, mem_limit, restarts, metrics_sampled_at`
 
 // ContainerStore persists lifecycle identity and authoritative inventory state.
 type ContainerStore struct {
@@ -143,6 +143,10 @@ func upsertContainer(ctx context.Context, tx *sql.Tx, instance model.ContainerIn
 			COALESCE(excluded.mem_limit, container_instances.mem_limit) ELSE NULL END,
 		restarts = CASE WHEN excluded.state = 'running' THEN
 			COALESCE(excluded.restarts, container_instances.restarts) ELSE NULL END,
+		metrics_sampled_at = CASE WHEN excluded.state = 'running'
+			AND excluded.cpu_percent IS NULL AND excluded.mem_bytes IS NULL
+			AND excluded.mem_limit IS NULL AND excluded.restarts IS NULL
+			THEN container_instances.metrics_sampled_at ELSE NULL END,
 		updated_at = excluded.updated_at`,
 		instance.ID, instance.Name, instance.Image, instance.ImageID, instance.State,
 		instance.Status, instance.ComposeProject, instance.ComposeService,
@@ -372,7 +376,7 @@ func scanContainer(scanner containerScanner) (model.ContainerInstance, error) {
 		classification               string
 		current, present             int
 		firstSeen, lastSeen          string
-		absentAt                     sql.NullString
+		absentAt, sampledAt          sql.NullString
 		inspectionJSON               string
 		cpuPercent                   sql.NullFloat64
 		memBytes, memLimit, restarts sql.NullInt64
@@ -381,7 +385,7 @@ func scanContainer(scanner containerScanner) (model.ContainerInstance, error) {
 		&instance.State, &instance.Status, &instance.ComposeProject, &instance.ComposeService,
 		&instance.ServiceID, &classification, &current, &present, &firstSeen, &lastSeen,
 		&absentAt, &instance.ImageFingerprint, &instance.ConfigurationFingerprint,
-		&inspectionJSON, &cpuPercent, &memBytes, &memLimit, &restarts); err != nil {
+		&inspectionJSON, &cpuPercent, &memBytes, &memLimit, &restarts, &sampledAt); err != nil {
 		return model.ContainerInstance{}, err
 	}
 	var err error
@@ -394,6 +398,11 @@ func scanContainer(scanner containerScanner) (model.ContainerInstance, error) {
 		return model.ContainerInstance{}, err
 	}
 	instance.AbsentAt, err = parseNullTime(absentAt, "absent_at")
+	if err != nil {
+		return model.ContainerInstance{}, err
+	}
+
+	instance.SampledAt, err = parseNullTime(sampledAt, "metrics_sampled_at")
 	if err != nil {
 		return model.ContainerInstance{}, err
 	}

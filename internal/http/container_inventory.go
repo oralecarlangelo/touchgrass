@@ -335,7 +335,7 @@ func listItem(instance model.ContainerInstance) containerListItem {
 		State: instance.State, Status: instance.Status, Classification: classification,
 		Current: instance.Current, Present: instance.Present, Health: containerHealth(instance),
 		CPUPercent: instance.CPUPercent, MemBytes: instance.MemBytes, MemLimit: instance.MemLimit,
-		Restarts: instance.Restarts, FirstSeenAt: &instance.FirstSeenAt, LastSeenAt: &instance.LastSeenAt,
+		Restarts: instance.Restarts, SampledAt: instance.SampledAt, FirstSeenAt: &instance.FirstSeenAt, LastSeenAt: &instance.LastSeenAt,
 		AbsentAt: instance.AbsentAt,
 	}
 }

@@ -21,11 +21,20 @@ import {
 import { formatTime, timeAgo } from '@/lib/format.ts';
 import { usePanelRead } from '@/lib/use-panel-read.ts';
 
+const healthProbeFailures: Record<string, string> = {
+  timeout: 'Request timed out',
+  canceled: 'Request canceled',
+  connection_refused: 'Connection refused',
+  dns_failed: 'DNS lookup failed',
+};
+
 export default function OverviewTab({
   service,
+  statusStale = false,
   onUnauthorized,
 }: {
   service: ServiceView;
+  statusStale?: boolean;
   onUnauthorized: () => void;
 }) {
   const readDeploys = useCallback((signal: AbortSignal) => fetchDeploys(service.id, signal, 5), [service.id]);
@@ -37,6 +46,13 @@ export default function OverviewTab({
   const deployHistory = usePanelRead(service.id, readDeploys, 0, onUnauthorized);
   const notifications = usePanelRead(service.id, readNotes, 0, onUnauthorized);
   const issues = usePanelRead(service.id, readIssues, 0, onUnauthorized);
+  const probe = service.health_probe;
+  const probeResult = probe?.status_code
+    ? `HTTP ${probe.status_code}`
+    : healthProbeFailures[probe?.failure ?? ''] ?? 'Request could not be completed';
+  const badgeVariant = statusStale || service.health === 'unknown'
+    ? 'secondary'
+    : service.health === 'healthy' ? 'default' : 'destructive';
   const deploys = deployHistory.data;
   const notes = notifications.data?.notifications ?? null;
 
@@ -45,20 +61,22 @@ export default function OverviewTab({
       <div className="grid gap-4 sm:grid-cols-3">
         <Card>
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium">Health</CardTitle>
+            <CardTitle className="text-sm font-medium">HTTP probe</CardTitle>
           </CardHeader>
           <CardContent>
-            <Badge
-              variant={
-                service.health === 'healthy'
-                  ? 'default'
-                  : service.health === 'unknown'
-                    ? 'secondary'
-                    : 'destructive'
-              }
-            >
-              {service.health}
+            <Badge variant={badgeVariant}>
+              {statusStale ? `Stale (last known: ${service.health})` : service.health}
             </Badge>
+            {probe ? (
+              <p className="mt-2 text-sm text-muted-foreground">
+                {probeResult} in {probe.duration_ms} ms. Checked{' '}
+                <time dateTime={probe.checked_at}>{new Date(probe.checked_at).toLocaleString()}</time>.
+              </p>
+            ) : (
+              <p className="mt-2 text-sm text-muted-foreground">
+                {service.health_probe_configured === false ? 'No probe configured' : 'Last check unavailable'}
+              </p>
+            )}
           </CardContent>
         </Card>
         <Card>
@@ -105,8 +123,9 @@ export default function OverviewTab({
         <Card>
           <CardHeader>
             <CardTitle className="text-sm font-medium">
-              Containers ({service.containers.length})
+              Container runtime ({service.containers.length})
             </CardTitle>
+            {statusStale && <p className="text-muted-foreground text-sm">Showing last known container state.</p>}
           </CardHeader>
           <CardContent>
             {service.containers.length === 0 ? (
@@ -117,7 +136,7 @@ export default function OverviewTab({
                   <TableRow>
                     <TableHead>Name</TableHead>
                     <TableHead>Image</TableHead>
-                    <TableHead>State</TableHead>
+                    <TableHead>Runtime state</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>

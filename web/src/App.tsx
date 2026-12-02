@@ -36,6 +36,7 @@ import {
 } from './lib/access.ts';
 import { navGroups, type ViewId } from './lib/views.ts';
 import { parseHash, writeHash } from './lib/hash.ts';
+import { serviceSnapshotStale } from './lib/heartbeat.ts';
 import { LatestRequest } from './lib/latest-request.ts';
 import { useNotificationPreview } from './lib/use-notification-preview.ts';
 
@@ -494,6 +495,11 @@ export default function App() {
             ) : selected !== null ? (
               <ServiceWorkspace
                 service={selected}
+                serviceStatusStale={serviceSnapshotStale(
+                  servicesFreshness,
+                  error !== null,
+                  services?.some((service) => service.id === selected.id) ?? false,
+                )}
                 onBack={() => {
                   setSelected(null);
                   setServiceTab('overview');

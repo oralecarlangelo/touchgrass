@@ -20,6 +20,7 @@ type serviceFreshness struct {
 	ObservedAt        *time.Time `json:"observed_at"`
 	Complete          bool       `json:"complete"`
 	Stale             bool       `json:"stale"`
+	Expired           bool       `json:"expired"`
 	LastErrorCategory string     `json:"last_error_category,omitempty"`
 }
 
@@ -50,6 +51,7 @@ func (s *Server) handleServices(w nethttp.ResponseWriter, r *nethttp.Request) {
 			ObservedAt:        observedAt,
 			Complete:          state.Complete,
 			Stale:             state.Stale,
+			Expired:           state.Expired,
 			LastErrorCategory: lastErrorCategory,
 		},
 	})

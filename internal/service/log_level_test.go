@@ -17,6 +17,8 @@ func TestParseLogLevel(t *testing.T) {
 	}{
 		{name: "plain info", stream: model.LogStdout, line: "listening on :4101", want: model.LogLevelInfo},
 		{name: "nest error", stream: model.LogStderr, line: "[Nest] 1 - 09/22 ERROR [Bootstrap] connect ECONNREFUSED", want: model.LogLevelError},
+		{name: "nest successful read", stream: model.LogStdout, line: "[Nest] 1 - 12/02/2026, 2:13:34 AM LOG [Worker] vivid: read 20, failed 0", want: model.LogLevelInfo},
+		{name: "colored nest warning", stream: model.LogStdout, line: "\x1b[33m[Nest] 1 - 12/02/2026, 2:12:58 AM \x1b[33mWARN\x1b[39m [AiOpinion] 400 invalid_request_error", want: model.LogLevelWarn},
 		{name: "lowercase error", stream: model.LogStdout, line: "request failed: timeout", want: model.LogLevelError},
 		{name: "exception", stream: model.LogStdout, line: "UnhandledPromiseRejection: exception in handler", want: model.LogLevelError},
 		{name: "go level error", stream: model.LogStderr, line: `level=error msg="dial failed"`, want: model.LogLevelError},

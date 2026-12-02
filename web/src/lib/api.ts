@@ -24,6 +24,13 @@ export interface ServiceView {
   strategy: string;
   live_color: string;
   health: string;
+  health_probe_configured?: boolean;
+  health_probe?: {
+    checked_at: string;
+    duration_ms: number;
+    status_code?: number;
+    failure?: string;
+  };
   colors: ColorView[];
   containers: ContainerView[];
 }
@@ -158,6 +165,7 @@ export interface CollectorStatusView {
 }
 
 export interface ServiceFreshness {
+  expired?: boolean;
   observed_at: string | null;
   complete: boolean;
   stale: boolean;

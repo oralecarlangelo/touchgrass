@@ -35,7 +35,7 @@ import {
   type SystemSnapshot,
 } from '@/lib/api.ts';
 import { formatBytes, formatDuration, timeAgo } from '@/lib/format.ts';
-import { inventoryHeartbeat, snapshotHeartbeat } from '@/lib/heartbeat.ts';
+import { inventoryHeartbeat, runtimeSampleStale, snapshotHeartbeat } from '@/lib/heartbeat.ts';
 
 const FleetHistoryCharts = lazy(() => import('./FleetHistoryCharts.tsx'));
 
@@ -359,7 +359,7 @@ export default function FleetScreen({
                 />
               </div>
               <Row
-                label="CPU"
+                label="Host CPU (100% = all cores)"
                 value={system.cpu_percent === null ? 'n/a' : `${system.cpu_percent.toFixed(1)}%`}
               />
               <UsageBar
@@ -392,6 +392,15 @@ export default function FleetScreen({
                   <li key={container.id} className="flex justify-between gap-3 py-1.5 text-sm">
                     <button type="button" className="min-w-0 truncate text-left underline-offset-4 hover:underline"
                       onClick={() => onSelectContainer(container.id)}>{container.name}</button>
+                    <span className="text-muted-foreground shrink-0 text-xs">
+                      {container.sampled_at ? (
+                        <time dateTime={container.sampled_at} title={new Date(container.sampled_at).toLocaleString()}>
+                          {timeAgo(container.sampled_at)}
+                        </time>
+                      ) : 'Sample time unavailable'}
+                      {(!container.current || runtimeSampleStale(container.sampled_at, Date.now())
+                        || (showingTopPage && (containersError !== null || freshness?.stale === true))) && ' · Stale'}
+                    </span>
                     <span className="shrink-0 font-mono">{container.cpu_percent?.toFixed(1)}%</span>
                   </li>
                 ))}

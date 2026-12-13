@@ -157,12 +157,16 @@ export function EnvironmentScreenView({
   );
 }
 
+import DeveloperAccess from './DeveloperAccess.tsx';
+
 export default function EnvironmentScreen({
+  developerAccess,
   services,
   isAdmin,
   onUnauthorized,
   onOpenService,
 }: {
+  developerAccess?: boolean;
   services: ServiceView[] | null;
   isAdmin: boolean;
   onUnauthorized: () => void;
@@ -183,6 +187,7 @@ export default function EnvironmentScreen({
       {fleet.error !== null && (
         <ErrorState title="Couldn’t refresh environment status" message={fleet.error} onRetry={fleet.retry} />
       )}
+      {developerAccess && <DeveloperAccess selected="" queue onUnauthorized={onUnauthorized} />}
       <EnvironmentScreenView
         rows={rows}
         loading={fleet.loading || services === null}

@@ -1,3 +1,5 @@
+import ClusterFleet from './ClusterFleet.tsx';
+import MachineFleet from './MachineFleet.tsx';
 import { Fragment, lazy, Suspense, useEffect, useRef, useState } from 'react';
 
 import { Badge } from '@/components/ui/badge';
@@ -161,6 +163,8 @@ export default function FleetScreen({
   isAdmin: boolean;
 }) {
   const [system, setSystem] = useState<SystemSnapshot | null>(null);
+  const showDocker = !system?.docker_polling_disabled;
+  const heartbeat = system?.host_freshness ?? system?.freshness;
   const [containerPage, setContainerPage] = useState<ContainerPage | null>(null);
   const [topCPU, setTopCPU] = useState<FleetContainer[] | null>(null);
   const [systemError, setSystemError] = useState<string | null>(null);
@@ -225,6 +229,7 @@ export default function FleetScreen({
   }, [onUnauthorized, systemAttempt]);
 
   useEffect(() => {
+    if (!showDocker) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let running = false;
@@ -264,7 +269,7 @@ export default function FleetScreen({
       controller.abort();
       if (timer !== undefined) clearTimeout(timer);
     };
-  }, [containersAttempt, filter, onUnauthorized, page, pageScope, search, showingTopPage, sort]);
+  }, [showDocker, containersAttempt, filter, onUnauthorized, page, pageScope, search, showingTopPage, sort]);
 
   useEffect(() => {
     if (!historyOpen) return;
@@ -311,6 +316,8 @@ export default function FleetScreen({
   return (
     <div className="space-y-4">
       <h1 className="text-lg font-semibold tracking-tight">Fleet</h1>
+      <ClusterFleet cluster={system?.cluster} unavailable={systemError !== null} />
+      <MachineFleet machines={system?.machines} unavailable={systemError !== null} />
 
       {systemError !== null && system === null ? (
         <ErrorState
@@ -329,7 +336,7 @@ export default function FleetScreen({
           <Card>
             <CardHeader>
               <CardTitle className="text-sm font-medium">
-                Host resources (auto-refreshes every 30s)
+                Collector host · {system.hostname} (30s refresh)
               </CardTitle>
             </CardHeader>
             <CardContent className="divide-y divide-border">
@@ -348,15 +355,15 @@ export default function FleetScreen({
                 </div>
               )}
               <div className="pb-2">
-                <HeartbeatStatus
+                {heartbeat && <HeartbeatStatus
                   label="Host heartbeat"
-                  state={snapshotHeartbeat(system.freshness)}
-                  observedAt={system.freshness.observed_at}
-                  timeLabel={system.freshness.complete ? 'Last successful sample' : 'Last attempt'}
-                  detail={system.freshness.last_error_category === 'collection_failed'
+                  state={snapshotHeartbeat(heartbeat)}
+                  observedAt={heartbeat.observed_at}
+                  timeLabel={heartbeat.complete ? 'Last successful sample' : 'Last attempt'}
+                  detail={!system.host_freshness && system.freshness.last_error_category === 'collection_failed'
                     ? 'Host metrics can still update. Check Docker access for daemon metrics.'
                     : undefined}
-                />
+                />}
               </div>
               <Row
                 label="Host CPU (100% = all cores)"
@@ -377,7 +384,7 @@ export default function FleetScreen({
         </>
       )}
 
-      {topCPU !== null && (
+      {showDocker && topCPU !== null && (
         <Card>
           <CardHeader className="pb-2">
             <CardTitle className="text-sm font-medium">Top container CPU</CardTitle>
@@ -412,7 +419,7 @@ export default function FleetScreen({
         </Card>
       )}
 
-          <Card>
+          {showDocker && <Card>
             <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-4">
               <div className="space-y-1.5">
                 <CardTitle className="text-sm font-medium">
@@ -651,7 +658,7 @@ export default function FleetScreen({
                 </div>
               )}
             </CardContent>
-      </Card>
+      </Card>}
 
       <details className="rounded-lg border" onToggle={(event) => setHistoryOpen(event.currentTarget.open)}>
         <summary className="cursor-pointer p-4 text-sm font-medium">Host history</summary>
@@ -713,7 +720,7 @@ export default function FleetScreen({
       </details>
 
       {system !== null && (
-        <div className="grid gap-4 lg:grid-cols-3">
+        <div className={showDocker ? 'grid gap-4 lg:grid-cols-3' : 'grid gap-4 lg:grid-cols-2'}>
             <Card>
               <CardHeader>
                 <CardTitle className="text-sm font-medium">Host</CardTitle>
@@ -732,11 +739,12 @@ export default function FleetScreen({
               </CardContent>
             </Card>
 
-            <Card>
+            {showDocker && <Card>
               <CardHeader>
                 <CardTitle className="text-sm font-medium">Docker daemon</CardTitle>
               </CardHeader>
               <CardContent className="divide-y divide-border">
+                {system.freshness.stale && system.docker !== null && <p className="text-sm">Last known daemon data · stale</p>}
                 {system.docker === null ? (
                   <p className="text-muted-foreground py-2 text-sm">Daemon unreachable.</p>
                 ) : (
@@ -754,7 +762,7 @@ export default function FleetScreen({
                   </>
                 )}
               </CardContent>
-            </Card>
+            </Card>}
 
             <Card>
               <CardHeader>

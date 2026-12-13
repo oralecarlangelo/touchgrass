@@ -81,11 +81,18 @@ export function SecurityScreenView({
   pagination?: ReactNode;
   onRetryFindings?: () => void;
 }) {
+  function count(key: 'open' | 'critical' | 'high' | 'suppressed') {
+    if (!summary) return 0;
+    const incidents = summary[`collector_${key}`];
+    if (incidents === undefined) return summary[key];
+    return source === 'collector' ? incidents : summary[key] - incidents;
+  }
+  const inactive = Boolean(summary?.collectors?.length && summary.collectors.every(c => c.last_error === 'disabled'));
   const summaryCards: { label: string; value: number; icon: LucideIcon }[] = summary === null ? [] : [
-    { label: 'Active', value: summary.open, icon: ShieldAlert },
-    { label: 'Critical', value: summary.critical, icon: TriangleAlert },
-    { label: 'High', value: summary.high, icon: ShieldAlert },
-    { label: 'Suppressed', value: summary.suppressed, icon: ShieldCheck },
+    { label: 'Active', value: count('open'), icon: ShieldAlert },
+    { label: 'Critical', value: count('critical'), icon: TriangleAlert },
+    { label: 'High', value: count('high'), icon: ShieldAlert },
+    { label: 'Suppressed', value: count('suppressed'), icon: ShieldCheck },
   ];
 
   return (
@@ -107,7 +114,11 @@ export function SecurityScreenView({
       )}
       {summary === null && summaryError === null && <Skeleton className="h-24 w-full" aria-label="Loading collector coverage" />}
 
-      {summary?.coverage_complete === false && (
+      {inactive && <p className="text-sm">Container monitoring is off. This view retains earlier incidents. VM coverage is unknown.{summary?.last_observed_at && <> Last observed {new Date(summary.last_observed_at).toLocaleString()}.</>}</p>}
+      {summary && <p className="text-sm">{summary.collector_open === undefined ? 'Combined totals' : source === 'collector' ? 'Collector totals' : 'Workload totals'} · counts before filtering
+        {summary.collector_open !== undefined && <> · Active collector incidents: {summary.collector_open}</>}
+      </p>}
+      {!inactive && summary?.coverage_complete === false && (
         <Alert variant="destructive">
           <TriangleAlert aria-hidden />
           <AlertTitle>Partial collector coverage</AlertTitle>

@@ -83,6 +83,7 @@ export default function ImagesScreen({
     }
   }
 
+  const showDocker = !data?.docker_polling_disabled;
   const summary = data?.summary ?? null;
   const freshness = data?.freshness ?? null;
   const hasSample = freshness?.observed_at != null;
@@ -97,7 +98,7 @@ export default function ImagesScreen({
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-lg font-semibold tracking-tight">Storage management</h1>
-        {isAdmin && (
+        {isAdmin && data && showDocker && (
           <Button
             variant="destructive"
             size="sm"
@@ -112,66 +113,70 @@ export default function ImagesScreen({
       </div>
 
       <StoragePanel revision={revision} onUnauthorized={onUnauthorized} />
-      <h2 className="text-lg font-semibold">Docker images</h2>
-      {freshness !== null && (
-        <HeartbeatStatus
-          label="Docker image heartbeat"
-          state={snapshotHeartbeat(freshness)}
-          observedAt={freshness.observed_at}
-          detail={freshness.last_error_category === 'collection_failed'
-            ? 'The image list could not be read from Docker. Check that Docker is running.'
-            : freshness.stale ? 'Waiting for the next check of the image list.' : undefined}
-          action={freshness.stale ? (
-            <Button size="sm" variant="outline" onClick={() => void reload()}>Refresh images</Button>
-          ) : null}
-        />
-      )}
-      {error !== null && <ErrorState title="Couldn't load images" message={error} onRetry={() => void reload()} />}
-      <ImageSummaryCards summary={summary} hasSample={hasSample} />
-      <p className="text-muted-foreground text-sm">{leftoverExplanation} Sizes are estimates; images share parts, so deleting one may free less space.</p>
+      {showDocker && (
+        <>
+          <h2 className="text-lg font-semibold">Docker images</h2>
+          {freshness !== null && (
+            <HeartbeatStatus
+              label="Docker image heartbeat"
+              state={snapshotHeartbeat(freshness)}
+              observedAt={freshness.observed_at}
+              detail={freshness.last_error_category === 'collection_failed'
+                ? 'The image list could not be read from Docker. Check that Docker is running.'
+                : freshness.stale ? 'Waiting for the next check of the image list.' : undefined}
+              action={freshness.stale ? (
+                <Button size="sm" variant="outline" onClick={() => void reload()}>Refresh images</Button>
+              ) : null}
+            />
+          )}
+          {error !== null && <ErrorState title="Couldn't load images" message={error} onRetry={() => void reload()} />}
+          <ImageSummaryCards summary={summary} hasSample={hasSample} />
+          <p className="text-muted-foreground text-sm">{leftoverExplanation} Sizes are estimates; images share parts, so deleting one may free less space.</p>
 
-      <Card>
-        <CardContent className="space-y-3 pt-4">
-          <ImagesToolbar
-            search={query.q}
-            status={query.status}
-            onSearch={(q) => change({ q }, 'replace')}
-            onStatus={(status) => change({ status })}
-          />
-          {images === null ? (
-            <div className="space-y-2" aria-label="Loading images" role="status">
-              <Skeleton className="h-10 w-full" />
-              <Skeleton className="h-10 w-full" />
-              <Skeleton className="h-10 w-full" />
-            </div>
-          ) : images.length === 0 ? (
-            <p className="text-muted-foreground py-6 text-center text-sm">
-              {!hasSample ? 'No image list has been collected yet.'
-                : query.q !== '' || query.status !== 'all' ? 'No images match. Try a different search or filter.'
-                  : 'There are no images on this server.'}
-            </p>
-          ) : (
-            <ImageTable
-              images={images}
-              sort={query.sort}
-              order={query.order}
-              onSort={onSort}
-              isAdmin={isAdmin}
-              onAction={onAction}
-              busy={loading}
-            />
-          )}
-          {data !== null && (
-            <ImagesPager
-              page={query.page}
-              perPage={query.perPage}
-              total={data.total}
-              onPage={(page) => change({ page })}
-              onPerPage={(perPage) => change({ perPage })}
-            />
-          )}
-        </CardContent>
-      </Card>
+          <Card>
+            <CardContent className="space-y-3 pt-4">
+              <ImagesToolbar
+                search={query.q}
+                status={query.status}
+                onSearch={(q) => change({ q }, 'replace')}
+                onStatus={(status) => change({ status })}
+              />
+              {images === null ? (
+                <div className="space-y-2" aria-label="Loading images" role="status">
+                  <Skeleton className="h-10 w-full" />
+                  <Skeleton className="h-10 w-full" />
+                  <Skeleton className="h-10 w-full" />
+                </div>
+              ) : images.length === 0 ? (
+                <p className="text-muted-foreground py-6 text-center text-sm">
+                  {!hasSample ? 'No image list has been collected yet.'
+                    : query.q !== '' || query.status !== 'all' ? 'No images match. Try a different search or filter.'
+                      : 'There are no images on this server.'}
+                </p>
+              ) : (
+                <ImageTable
+                  images={images}
+                  sort={query.sort}
+                  order={query.order}
+                  onSort={onSort}
+                  isAdmin={isAdmin}
+                  onAction={onAction}
+                  busy={loading}
+                />
+              )}
+              {data !== null && (
+                <ImagesPager
+                  page={query.page}
+                  perPage={query.perPage}
+                  total={data.total}
+                  onPage={(page) => change({ page })}
+                  onPerPage={(perPage) => change({ perPage })}
+                />
+              )}
+            </CardContent>
+          </Card>
+        </>
+      )}
 
       {isAdmin && (
         <details className="rounded-lg border" onToggle={(event) => setBucketsOpen(event.currentTarget.open)}>
@@ -188,11 +193,11 @@ export default function ImagesScreen({
 
       <ImageDetailsDialog
         image={action?.image ?? null}
-        open={actionOpen && action?.kind === 'details'}
+        open={showDocker && actionOpen && action?.kind === 'details'}
         onOpenChange={setActionOpen}
         returnFocus={returnFocus}
       />
-      {isAdmin && (
+      {isAdmin && showDocker && (
         <>
           <DeleteImageDialog image={action?.image ?? null} open={actionOpen && action?.kind === 'delete'} onOpenChange={setActionOpen} {...dialogProps} />
           <AddTagDialog image={action?.image ?? null} open={actionOpen && action?.kind === 'add-tag'} onOpenChange={setActionOpen} {...dialogProps} />

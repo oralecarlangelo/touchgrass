@@ -54,3 +54,12 @@ describe('SecurityScreenView', () => {
     expect(viewer).not.toContain('raw_command');
   });
 });
+
+it('keeps collector incidents out of workload totals with inactive scans', () => {
+  const counts = { ...summary, high: 1, open: 1, collector_open: 1, collector_high: 1, collector_suppressed: 0, collector_critical: 0,
+    collectors: [{ source: 'security_process', last_error: 'disabled', stale: false, dropped_records: 0, coverage_complete: false }] };
+  const view = (source: 'collector' | 'workload') => renderToStaticMarkup(<SecurityScreenView source={source} summary={counts} findings={[]} error={null} isAdmin={false} onRetry={() => undefined} onSelect={() => undefined} onCreatePolicy={() => undefined} />);
+  expect(view('workload')).toContain('Container monitoring is off');
+  expect(view('workload')).not.toContain('>1</p>');
+  expect(view('collector')).toContain('>1</p>');
+});

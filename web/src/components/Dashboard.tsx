@@ -1,3 +1,4 @@
+import { runtimeLabel } from '@/lib/runtime.ts';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Badge } from '@/components/ui/badge';
@@ -142,6 +143,7 @@ export default function Dashboard({
   const [systemError, setSystemError] = useState<string | null>(null);
   const [fleetError, setFleetError] = useState<string | null>(null);
   const requestRef = useRef<AbortController | null>(null);
+  const dockerOff = useRef(false);
   const refreshingRef = useRef(false);
 
   const load = useCallback(() => {
@@ -153,10 +155,11 @@ export default function Dashboard({
 
     const loads = [
       settleRegion(fetchSystem(controller.signal), isCurrent, (snapshot) => {
+        dockerOff.current = Boolean(snapshot.docker_polling_disabled);
         setSystem(snapshot);
         setSystemError(null);
       }, setSystemError, onUnauthorized),
-      settleRegion(fetchFleetContainerSummary(controller.signal), isCurrent, (snapshot) => {
+      dockerOff.current ? undefined : settleRegion(fetchFleetContainerSummary(controller.signal), isCurrent, (snapshot) => {
         setFleet(snapshot);
         setFleetError(null);
       }, setFleetError, onUnauthorized),
@@ -189,10 +192,12 @@ export default function Dashboard({
     ? system.disk_used_bytes / system.disk_total_bytes * 100
     : 0;
   const needsAttention = (services ?? []).filter((service) => service.health === 'unhealthy' || service.health === 'unknown');
-  const hostPressure = system !== null && !system.freshness.stale && (
+  const hostPressure = system !== null && !(system.host_freshness ?? system.freshness).stale && (
     (system.cpu_percent ?? 0) >= 90 || diskPercent >= 85
   );
-  const partialCollection = fleet !== null && (fleet.freshness.stale || !fleet.freshness.complete);
+  const showDocker = canHost && !system?.docker_polling_disabled;
+  const machines = system?.machines ?? [];
+  const partialCollection = showDocker && (system !== null || Boolean(systemError)) && fleet !== null && (fleet.freshness.stale || !fleet.freshness.complete);
 
   return (
     <div className="space-y-4">
@@ -245,7 +250,16 @@ export default function Dashboard({
             )}
           </CardContent>
         </Card>
-        {canHost && (
+        {canHost && machines.length > 0 && (
+          <Card>
+            <CardHeader className="pb-2"><CardTitle className="text-sm font-medium">VM service reports</CardTitle></CardHeader>
+            <CardContent>
+              <p className="text-2xl font-semibold">{machines.filter(m => m.state === 'active').length} / {machines.length} active</p>
+              <a className="text-xs underline" href="#/fleet">{machines.filter(m => m.state === 'stale').length} stale · Open Fleet</a>
+            </CardContent>
+          </Card>
+        )}
+        {showDocker && (
           <Card>
             <CardHeader className="pb-2">
               <CardTitle className="text-sm font-medium">Containers</CardTitle>
@@ -260,7 +274,7 @@ export default function Dashboard({
             </CardContent>
           </Card>
         )}
-        {canHost && (
+        {showDocker && (
           <Card>
             <CardHeader className="pb-2">
               <CardTitle className="text-sm font-medium">Container inventory freshness</CardTitle>
@@ -335,7 +349,7 @@ export default function Dashboard({
             <div>
             <CardTitle className="text-sm font-medium">Host resources</CardTitle>
               {system !== null && (
-                <p className="text-muted-foreground text-xs">{collectionFreshnessLabel(system.freshness)}</p>
+                <p className="text-muted-foreground text-xs">{system.hostname} · {collectionFreshnessLabel(system.host_freshness ?? system.freshness)}</p>
               )}
             </div>
             <Button variant="ghost" size="sm" onClick={() => onView('fleet')}>
@@ -420,7 +434,7 @@ export default function Dashboard({
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-medium">{service.name}</span>
                   <span className="text-muted-foreground block text-xs">
-                    {service.strategy}
+                    {runtimeLabel(service)}
                     {service.live_color !== '' && ` · live ${service.live_color}`}
                   </span>
                 </span>

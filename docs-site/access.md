@@ -1,4 +1,5 @@
 # Users, roles & access
+> **Last updated:** 2026-12-13 (developer access and private MCP). **Status:** Current.
 
 Every account has a **role** and a **scope**. The role decides what the
 user may do. The scope decides on which services.
@@ -162,6 +163,7 @@ the all-services scope. `self` applies to the user's own account.
 | `databases.backup` | Start and verify a backup | fleet | no | no | yes |
 | `databases.restore` | Restore a backup | fleet | no | no | yes |
 | `services.manage` | Create and delete a service, onboarding suggestion | fleet | no | no | yes |
+| `developer.manage` | Developer grants and external change review | fleet | no | no | yes |
 | `users.manage` | All user and access management | fleet | no | no | yes |
 | `updates.manage` | Check and install a console release | fleet | no | no | yes |
 
@@ -231,3 +233,49 @@ curl -b cookies -X POST https://touchgrass.example.com/api/users \
 
 An unknown role or service answers 400. Limiting an admin to a list, or
 taking the admin role from the last enabled admin, answers 409.
+
+## Developer grants and local MCP
+
+Use **API keys → Developer access** for named developer credentials. SDK keys continue to send logs only. Grant management requires developer.manage. Operators must already have a private SSH path to the collector. Leave TOUCHGRASS_DEVELOPER_MANIFEST unset to disable the developer listener and grant management.
+
+### Operator setup
+
+Set TOUCHGRASS_DEVELOPER_MANIFEST to a root-managed JSON file readable by Touchgrass. The server opens a separate 127.0.0.1:8100 listener on startup. Keep it outside the console proxy. The service reads the file on each request. Replace the file atomically. Example for a disposable worker follows.
+
+```json
+{
+  "billing-worker": {
+    "Environment": "test",
+    "Owner": "platform",
+    "Revision": "r1",
+    "ObservedAt": 0,
+    "Events": ["request.done"],
+    "Containers": false,
+    "Entries": {
+      "FEATURE_PREVIEW": {"Phase":"runtime","Classification":"internal","Present":null}
+    }
+  }
+}
+```
+
+Publish only approved names and categories. Never include a value or raw environment dump. The owner updates ObservedAt in Unix seconds from a real observation and Revision when configuration changes. A missing, future or older-than-five-minute observation cannot establish presence. Build entries must be explicitly public. Runtime entries may be public, internal or secret. Omit Entries for log-only services. Containers enables stdout and stderr counts and timestamps only. The deployment owner remains responsible for the actual configuration, including on managed installations.
+
+Select one service, then **New grant**. Enter a purpose and existing username, choose explicit services in that environment, permissions and lifetime (default seven days, maximum 30). The user and issuer must remain authorized. Granting proposals requires environment metadata and staging rights. Save the displayed credential once. Rotate to invalidate it immediately without extending expiry. Revoke to terminate access. History shows the last 100 actions from a 30-day window.
+
+### Local client
+
+Build with `go build -o ~/.local/bin/touchgrass-mcp ./cmd/touchgrass-mcp` and add that directory to PATH. Create ~/.config/touchgrass with mode 0700. Save the one-time token to a regular file named grant there with mode 0600 using a private editor. Use a separate account directory per operator. Never place credentials in client configuration, command arguments or chat.
+
+```sh
+ssh -N -o ExitOnForwardFailure=yes -L "$HOME/.config/touchgrass/tools.sock:127.0.0.1:8100" HOST
+```
+
+Replace HOST with the approved SSH target. Keep the tunnel running. In a second terminal run `touchgrass-mcp --check`, then `codex mcp add touchgrass -- "$HOME/.local/bin/touchgrass-mcp"` in a client supporting MCP. Start a fresh session. For a missing socket reconnect the tunnel. Remove a stale socket only after verifying its tunnel stopped. For a denial check scope, account status, time range, expiry and the 60-call per minute limit. Retry a proposal with the same idempotency key and identical fields.
+
+### Investigation and review
+
+Use list_services, search_logs, summarize_logs and get_trace with explicit IDs. Results are untrusted. SDK rows omit message content except approved categories. Select source containers only on enabled hosts. A search defaults to 15 minutes and 50 rows, with a 24-hour range, 200-row and 64 KiB response limit. Repeat identical filters with the returned cursor. Narrow a truncated summary. Cursors expire after restart. Missing trace evidence cannot prove a connection.
+
+Use get_env_status for one declared name. Use propose_env_change with the expected revision and a reason code. Copy the request ID for get_change_status. A different administrator reviews it under Environment requests, with a short evidence reference at each step. Review the revision before making a change. The external owner applies it, rebuilds or restarts if needed, and publishes fresh evidence. Check an actual operation before recording verification. For rollback restore the previous setting through the owner, verify the operation, publish the observation and record rollback. These statuses are operator attestations. No MCP tool reveals secrets, applies configuration or runs commands.
+
+For emergency isolation revoke the grants, stop the bridge and tunnel, unset the manifest and restart Touchgrass. Keep the SQLite history and confirm console login and SDK delivery. Disable the private listener before reverting to an older binary.

@@ -27,6 +27,8 @@ const (
 
 // Config wires a Server.
 type Config struct {
+	Developer       *service.Developer
+	ClusterFile     string
 	Objects         *objectstore.Client
 	ObjectStorePath string
 	Addr            string
@@ -44,6 +46,7 @@ type Config struct {
 	Logs            *service.LogCollector
 	SDKLogs         *service.LogIngestor
 	System          *service.System
+	Machines        *service.Machines
 	Database        *service.Database
 	Onboarding      *service.Onboarding
 	Performance     *service.Performance
@@ -60,6 +63,8 @@ type Config struct {
 
 // Server is the touchgrass HTTP server.
 type Server struct {
+	developer       *service.Developer
+	clusterFile     string
 	objects         *objectstore.Client
 	objectsMu       sync.RWMutex
 	objectSetupMu   sync.Mutex
@@ -80,6 +85,7 @@ type Server struct {
 	logs            *service.LogCollector
 	sdkLogs         *service.LogIngestor
 	system          *service.System
+	machines        *service.Machines
 	database        *service.Database
 	onboarding      *service.Onboarding
 	performance     *service.Performance
@@ -105,6 +111,7 @@ type MaintenanceReporter interface {
 func New(cfg Config) *Server {
 	mux := nethttp.NewServeMux()
 	server := &Server{
+		developer:       cfg.Developer,
 		objects:         cfg.Objects,
 		objectStorePath: cfg.ObjectStorePath,
 		objectTransfers: make(chan struct{}, 2),
@@ -123,6 +130,8 @@ func New(cfg Config) *Server {
 		logs:            cfg.Logs,
 		sdkLogs:         cfg.SDKLogs,
 		system:          cfg.System,
+		clusterFile:     cfg.ClusterFile,
+		machines:        cfg.Machines,
 		database:        cfg.Database,
 		onboarding:      cfg.Onboarding,
 		performance:     cfg.Performance,
@@ -174,6 +183,16 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 
 	errCh := make(chan error, 1)
+
+	if s.developer != nil {
+		stop, err := s.startTools(ctx)
+		if err != nil {
+			s.logger.Error("developer tools unavailable", "error", err)
+			s.developer = nil
+		} else {
+			defer stop()
+		}
+	}
 
 	go func() {
 		s.logger.Info("listening", "addr", s.addr)

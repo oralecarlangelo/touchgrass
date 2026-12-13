@@ -112,7 +112,15 @@ func startBackground(
 	group *sync.WaitGroup,
 	logger *slog.Logger,
 ) {
-	group.Add(14)
+	if !loops.system.DockerPollingDisabled() {
+		group.Go(func() { loops.collector.Run(ctx) })
+		group.Go(func() { loops.runtimeEvents.Run(ctx) })
+		group.Go(func() { loops.fleetInventory.Run(ctx) })
+		group.Go(func() { loops.processSecurity.Run(ctx) })
+		group.Go(func() { loops.diffSecurity.Run(ctx) })
+	}
+
+	group.Add(9)
 
 	go func() {
 		defer group.Done()
@@ -136,12 +144,6 @@ func startBackground(
 		defer group.Done()
 
 		loops.system.Run(ctx, loops.metrics)
-	}()
-
-	go func() {
-		defer group.Done()
-
-		loops.collector.Run(ctx)
 	}()
 
 	go func() {
@@ -171,30 +173,6 @@ func startBackground(
 	go func() {
 		defer group.Done()
 
-		loops.runtimeEvents.Run(ctx)
-	}()
-
-	go func() {
-		defer group.Done()
-
-		loops.fleetInventory.Run(ctx)
-	}()
-
-	go func() {
-		defer group.Done()
-
-		loops.processSecurity.Run(ctx)
-	}()
-
-	go func() {
-		defer group.Done()
-
-		loops.diffSecurity.Run(ctx)
-	}()
-
-	go func() {
-		defer group.Done()
-
 		loops.securityEvents.Run(ctx)
 	}()
 
@@ -209,6 +187,8 @@ func startBackground(
 
 // serveServices wires HTTP handlers to domain services.
 type serveServices struct {
+	developer   *service.Developer
+	machines    *service.Machines
 	inventory   *service.Inventory
 	sampler     *service.Sampler
 	deploys     *service.Deploys
@@ -262,7 +242,11 @@ func newServeServer(
 	if err != nil {
 		return nil, fmt.Errorf("configuring object storage: %w", err)
 	}
+
 	return http.New(http.Config{
+		Developer:       services.developer,
+		ClusterFile:     os.Getenv("TOUCHGRASS_CLUSTER_REPORT"),
+		Machines:        services.machines,
 		Objects:         objects,
 		ObjectStorePath: objectStorePath,
 		Addr:            cfg.Addr,
@@ -351,11 +335,22 @@ func runServe(args []string) error {
 		return err
 	}
 
+	machines, err := service.OpenMachines(os.Getenv("TOUCHGRASS_MACHINES_FILE"), os.Getenv("TOUCHGRASS_REPORT_DIR"))
+	if err != nil {
+		return fmt.Errorf("configuring machines: %w", err)
+	}
+
 	prober := probe.New()
 	serviceStore := store.NewServiceStore(db)
 	notificationStore := store.NewNotificationStore(db)
 	deployStore := store.NewDeployStore(db)
-	inv := service.NewInventory(serviceStore, dockerClient, prober, logger)
+
+	var lister docker.Lister = dockerClient
+	if cfg.DisableDockerPolling {
+		lister = emptyInventory{}
+	}
+
+	inv := service.NewInventory(serviceStore, lister, prober, logger).WithMachines(machines)
 
 	wiring := serveWiring{
 		services: serviceStore, docker: dockerClient, db: db, cfg: cfg, logger: logger,
@@ -372,7 +367,7 @@ func runServe(args []string) error {
 	ingestor := newIngestor(serviceStore, db, audit, cfg.MaxOccurrences, logger)
 	collector := newLogCollector(wiring)
 	sdkLogs := newLogIngestor(serviceStore, db, logger)
-	sys := newServeSystem(dockerClient, cfg.DB, cfg.HostRoot, logger)
+	sys := newServeSystem(dockerClient, cfg, logger)
 	databases := newDatabase(db, cfg, logger)
 	maintenance := newMaintenance(db, cfg, logger)
 	performanceCollector, err := newPerformanceCollector(ctx, wiring)
@@ -476,7 +471,8 @@ func runServe(args []string) error {
 	group.Go(func() { securityService.RunSuppressionExpiry(ctx, time.Minute) })
 
 	server, err := newServeServer(cfg, logger, serveServices{
-		inventory: inv, sampler: sampler, deploys: deploys,
+		developer: service.NewDeveloper(db, os.Getenv("TOUCHGRASS_DEVELOPER_MANIFEST")).WithReports(machines),
+		machines:  machines, inventory: inv, sampler: sampler, deploys: deploys,
 		cutover: cutover, audit: audit, auth: auth, users: managedUsers, events: hub,
 		ingestor: ingestor, logs: collector, sdkLogs: sdkLogs, system: sys,
 		database: databases, onboarding: onboarding, performance: performance,
@@ -544,22 +540,23 @@ func newOnboarding(
 // newSampler wires metrics sampling, alerting, and retention.
 func newSampler(wiring serveWiring, performance *service.Performance, audit *service.Audit) *service.Sampler {
 	return service.NewSampler(service.SamplerConfig{
-		Services:      wiring.services,
-		Docker:        wiring.docker,
-		Metrics:       store.NewMetricStore(wiring.db),
-		Rules:         store.NewRuleStore(wiring.db),
-		Notifications: store.NewNotificationStore(wiring.db),
-		Deploys:       store.NewDeployStore(wiring.db),
-		Occurrences:   store.NewOccurrenceStore(wiring.db),
-		Issues:        store.NewIssueStore(wiring.db),
-		IssueRules:    store.NewIssueRuleStore(wiring.db),
-		Logs:          store.NewLogStore(wiring.db),
-		SDKLogs:       store.NewSDKLogStore(wiring.db),
-		Fleet:         store.NewFleetStore(wiring.db),
-		Performance:   performance,
-		Audit:         audit,
-		Interval:      wiring.cfg.MetricsInterval,
-		HostRoot:      wiring.cfg.HostRoot,
+		Services:             wiring.services,
+		Docker:               wiring.docker,
+		DisableDockerPolling: wiring.cfg.DisableDockerPolling,
+		Metrics:              store.NewMetricStore(wiring.db),
+		Rules:                store.NewRuleStore(wiring.db),
+		Notifications:        store.NewNotificationStore(wiring.db),
+		Deploys:              store.NewDeployStore(wiring.db),
+		Occurrences:          store.NewOccurrenceStore(wiring.db),
+		Issues:               store.NewIssueStore(wiring.db),
+		IssueRules:           store.NewIssueRuleStore(wiring.db),
+		Logs:                 store.NewLogStore(wiring.db),
+		SDKLogs:              store.NewSDKLogStore(wiring.db),
+		Fleet:                store.NewFleetStore(wiring.db),
+		Performance:          performance,
+		Audit:                audit,
+		Interval:             wiring.cfg.MetricsInterval,
+		HostRoot:             wiring.cfg.HostRoot,
 		Retention: service.Retention{
 			Metrics:       wiring.cfg.RetentionMetrics,
 			Notifications: wiring.cfg.RetentionNotifications,
@@ -635,15 +632,18 @@ func newPerformanceCollector(ctx context.Context, wiring serveWiring) (*service.
 	}
 
 	disabledSources := []string{}
+	if wiring.cfg.DisableDockerPolling {
+		disabledSources = append(disabledSources, "docker_events", "log_volume", "security_posture", "security_process", "security_diff")
+	}
 	if wiring.cfg.PerformanceServiceID == "" || wiring.cfg.NginxTimingLog == "" {
 		disabledSources = append(disabledSources, "nginx")
 	}
 
-	if wiring.cfg.PerformanceServiceID == "" || wiring.cfg.PostgresContainer == "" {
+	if wiring.cfg.PerformanceServiceID == "" || (wiring.cfg.PostgresContainer == "" && wiring.cfg.PostgresAddress == "") {
 		disabledSources = append(disabledSources, "postgres")
 	}
 
-	if wiring.cfg.PerformanceServiceID == "" || wiring.cfg.RedisContainer == "" {
+	if wiring.cfg.PerformanceServiceID == "" || (wiring.cfg.RedisContainer == "" && wiring.cfg.RedisAddress == "") {
 		disabledSources = append(disabledSources, "redis")
 	}
 
@@ -660,14 +660,15 @@ func newPerformanceCollector(ctx context.Context, wiring serveWiring) (*service.
 		return nil, fmt.Errorf("validating performance service %q: %w", wiring.cfg.PerformanceServiceID, err)
 	}
 	runner := dbstats.NewCommandRunner()
-	if wiring.cfg.PostgresContainer != "" {
+	if wiring.cfg.PostgresContainer != "" || wiring.cfg.PostgresAddress != "" {
 		config.Postgres = dbstats.NewPostgres(dbstats.PostgresConfig{
-			Runner: runner, Container: wiring.cfg.PostgresContainer,
+			Runner: runner, Address: wiring.cfg.PostgresAddress, Container: wiring.cfg.PostgresContainer,
 			User: wiring.cfg.PostgresUser, Database: wiring.cfg.PostgresDB,
 		})
 	}
-	if wiring.cfg.RedisContainer != "" {
-		config.Redis = dbstats.NewRedis(dbstats.RedisConfig{Runner: runner, Container: wiring.cfg.RedisContainer})
+
+	if wiring.cfg.RedisContainer != "" || wiring.cfg.RedisAddress != "" {
+		config.Redis = dbstats.NewRedis(dbstats.RedisConfig{Runner: runner, Address: wiring.cfg.RedisAddress, TLS: wiring.cfg.RedisTLS, Container: wiring.cfg.RedisContainer})
 	}
 	if wiring.cfg.NginxTimingLog != "" {
 		cursor, err := performance.Get(ctx, "nginx")
@@ -718,17 +719,17 @@ func reconcileDatabases(databases *service.Database, logger *slog.Logger) {
 // newServeSystem wires host telemetry.
 func newServeSystem(
 	daemon service.DaemonQuerier,
-	dbPath string,
-	hostRoot string,
+	cfg config.Config,
 	logger *slog.Logger,
 ) *service.System {
 	return service.NewSystem(service.SystemConfig{
-		Docker:    daemon,
-		Version:   version,
-		DBPath:    dbPath,
-		HostRoot:  hostRoot,
-		StartedAt: time.Now(),
-		Logger:    logger,
+		Docker:               daemon,
+		Version:              version,
+		DBPath:               cfg.DB,
+		HostRoot:             cfg.HostRoot,
+		DisableDockerPolling: cfg.DisableDockerPolling,
+		StartedAt:            time.Now(),
+		Logger:               logger,
 	})
 }
 
@@ -916,4 +917,10 @@ func usage(w io.Writer) error {
 	}
 
 	return nil
+}
+
+type emptyInventory struct{}
+
+func (emptyInventory) List(context.Context) ([]docker.Container, error) {
+	return []docker.Container{}, nil
 }

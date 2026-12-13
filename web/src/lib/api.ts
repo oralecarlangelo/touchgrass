@@ -19,6 +19,7 @@ export interface ColorView {
 }
 
 export interface ServiceView {
+  observe_only?: boolean;
   id: string;
   name: string;
   strategy: string;
@@ -26,6 +27,7 @@ export interface ServiceView {
   health: string;
   health_probe_configured?: boolean;
   health_probe?: {
+    source?: 'machine' | 'process';
     checked_at: string;
     duration_ms: number;
     status_code?: number;
@@ -90,6 +92,7 @@ export interface PerformanceAnomaly {
 }
 
 export interface PerformanceSummaryView extends PerformanceSnapshot {
+  http_observed?: boolean;
   start: string;
   end: string;
   resolution: Exclude<PerformanceResolution, 'auto'>;
@@ -693,6 +696,10 @@ export type SecurityCategory = 'posture' | 'process' | 'drift' | 'traffic';
 export type SecurityFindingStatus = 'open' | 'acknowledged' | 'resolved' | 'suppressed';
 
 export interface SecuritySummary {
+  collector_suppressed?: number;
+  collector_high?: number;
+  collector_critical?: number;
+  collector_open?: number;
   open: number;
   critical: number;
   high: number;
@@ -1400,6 +1407,7 @@ export interface ImageSummary {
 }
 
 export interface ImagesResponse {
+  docker_polling_disabled?: boolean;
   images: ImageView[];
   freshness: ServiceFreshness;
   total: number;
@@ -1449,6 +1457,7 @@ export async function fetchImages(query: ImageQuery, signal?: AbortSignal): Prom
   }));
   return {
     images,
+    docker_polling_disabled: body.docker_polling_disabled,
     freshness: body.freshness,
     total: body.total ?? images.length,
     page: body.page ?? query.page,
@@ -1500,6 +1509,63 @@ export interface SelfSnapshot {
 }
 
 export interface SystemSnapshot {
+  cluster?: {
+    paused?: boolean;
+    cluster: string;
+    namespace: string;
+    at: string;
+    stale: boolean;
+    deployments: {
+      uid: string;
+      name: string;
+      current: number;
+      updated: number;
+      ready: number;
+      desired: number;
+      available: number;
+      pods?: {
+        uid: string;
+        name: string;
+        phase: string;
+        ready: boolean;
+        containers: {
+          name: string;
+          ready: boolean;
+          restarts: number;
+          log_status?: 'sampled' | 'unavailable' | 'deferred';
+          events?: { at: string; event: string }[];
+        }[];
+      }[];
+      scaling?: {
+        minimum: number;
+        maximum: number;
+        recommended: number | null;
+        target: number | null;
+        cpu: number | null;
+        limited: boolean;
+      };
+    }[];
+  };
+  docker_polling_disabled?: boolean;
+  host_freshness?: ServiceFreshness;
+  machines?: {
+    services?: Record<string, string>;
+    checks?: { name: string; kind: string; state: 'ready' | 'failed' | 'unknown' }[];
+    history?: { at: string; state: string; cpu_percent?: number; memory_percent?: number; disk_percent?: number }[];
+    name: string;
+    role: string;
+    state: string;
+    release?: string;
+    observed_at?: string;
+    service_id?: string;
+    console?: string;
+    cpu_percent?: number;
+    memory_percent?: number;
+    disk_percent?: number;
+    uptime_secs?: number;
+    restarts?: number;
+    probe?: 'ready' | 'failed';
+  }[];
   hostname: string;
   os: string;
   arch: string;
@@ -1648,6 +1714,7 @@ export interface DatabaseView {
 }
 
 export interface DatabasesResponse {
+  docker_polling_disabled?: boolean;
   databases: DatabaseView[];
   inventory_status: 'waiting' | 'current' | 'stale' | 'unavailable';
   docker_observed_at?: string;
@@ -2039,4 +2106,18 @@ export function fetchObjects(
 }
 export function objectAction<T>(body: { action: string; bucket: string; key: string; filename?: string; confirmation?: string }): Promise<T> {
   return request('/api/storage/action', jsonBody(body));
+}
+
+export interface DeveloperOverview {
+  disabled?: boolean;
+  grants: Array<{ID:string; Label:string; Subject:string; Issuer:string; Services:string[]; Environment:string; Logs:boolean; Metadata:boolean; Propose:boolean; Expires:number; LastUsed:number; Revoked:number}>;
+  services: Record<string,{Environment:string; Owner:string; Revision:string; ObservedAt:number; Entries:Record<string,unknown>|null}>;
+  changes: Array<{ID:string; Service:string; Subject:string; Name:string; Environment:string; Classification:string; Phase:string; Revision:string; Operation:string; State:string; Reason:string; Evidence:string}>;
+  history: Array<{At:number; Actor:string; GrantID:string; Action:string; Target:string; Count:number; Result:string; Request:string}>;
+}
+export function developerOverview(signal:AbortSignal) {
+  return request<DeveloperOverview>('/api/developer-grants',{signal, cache:'no-store'});
+}
+export function developerCommand(path:string,body:unknown) {
+  return request<{Token?:string; disabled?:boolean}|null>('/api/developer-grants'+path,jsonBody(body));
 }

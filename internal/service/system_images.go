@@ -183,6 +183,10 @@ func summarizeImageInventory(images []model.ImageView) model.ImageSummary {
 // DeleteImage removes an image no container uses, never forcing. The
 // container check asks the daemon live, not the cache.
 func (s *System) DeleteImage(ctx context.Context, id string) (model.ImageChangeView, error) {
+	if s.disableDockerPolling {
+		return model.ImageChangeView{}, fmt.Errorf("%w: Docker image management is disabled", ErrInvalidInput)
+	}
+
 	editor, err := s.imageEditor()
 	if err != nil {
 		return model.ImageChangeView{}, err
@@ -215,6 +219,10 @@ func (s *System) DeleteImage(ctx context.Context, id string) (model.ImageChangeV
 // TagImage adds a name to an image. It never moves a name that already
 // points at another image.
 func (s *System) TagImage(ctx context.Context, id, rawTag string) (model.ImageView, error) {
+	if s.disableDockerPolling {
+		return model.ImageView{}, fmt.Errorf("%w: Docker image management is disabled", ErrInvalidInput)
+	}
+
 	editor, err := s.imageEditor()
 	if err != nil {
 		return model.ImageView{}, err
@@ -252,6 +260,10 @@ func (s *System) TagImage(ctx context.Context, id, rawTag string) (model.ImageVi
 
 // UntagImage removes one of an image's names, refusing its last one.
 func (s *System) UntagImage(ctx context.Context, id, rawTag string) (model.ImageChangeView, error) {
+	if s.disableDockerPolling {
+		return model.ImageChangeView{}, fmt.Errorf("%w: Docker image management is disabled", ErrInvalidInput)
+	}
+
 	editor, err := s.imageEditor()
 	if err != nil {
 		return model.ImageChangeView{}, err

@@ -37,6 +37,7 @@ type Prober interface {
 
 // Inventory reports live service state.
 type Inventory struct {
+	machines *Machines
 	services *store.ServiceStore
 	docker   docker.Lister
 	prober   Prober
@@ -162,6 +163,7 @@ func (in *Inventory) cachedState(defs []model.Service) InventoryState {
 
 		view.Name = def.Name
 		view.Strategy = def.Strategy
+		view.ObserveOnly = externallyManaged(def)
 		views = append(views, view)
 	}
 
@@ -190,6 +192,7 @@ func (in *Inventory) Refresh(ctx context.Context) error {
 	in.probeIssue.Store(false)
 
 	started := time.Now()
+	in.machines.sample(started)
 
 	views, err := in.Services(ctx)
 	if err != nil {
@@ -343,7 +346,9 @@ func (in *Inventory) recreateView(
 
 	var observation healthObservation
 
-	if probeConfigured {
+	if machineTarget(cfg) {
+		health, observation.detail = in.machines.health(def.ID, cfg.HealthURL, time.Now().UTC())
+	} else if probeConfigured {
 		observation = in.checkHealth(ctx, def.ID, cfg.HealthURL)
 		health = colorHealth(observation.result)
 	}
@@ -356,6 +361,7 @@ func (in *Inventory) recreateView(
 		Health:                health,
 		HealthProbeConfigured: &probeConfigured,
 		HealthProbe:           observation.detail,
+		ObserveOnly:           machineTarget(cfg),
 		Colors:                []model.ColorView{},
 		Containers:            matchContainers(def, []string{cfg.Service}, containers),
 	}, nil
@@ -571,6 +577,20 @@ func decodeBlueGreen(def model.Service) (model.BlueGreenConfig, error) {
 	}
 
 	return cfg, nil
+}
+
+func externallyManaged(def model.Service) bool {
+	if def.Strategy != model.StrategyRecreate {
+		return false
+	}
+
+	cfg, err := decodeRecreate(def)
+
+	return err != nil || machineTarget(cfg)
+}
+
+func machineTarget(cfg model.RecreateConfig) bool {
+	return strings.HasPrefix(cfg.HealthURL, "machine://")
 }
 
 // decodeRecreate parses recreate strategy config.

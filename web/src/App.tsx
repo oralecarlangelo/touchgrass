@@ -573,6 +573,7 @@ export default function App() {
               <DatabasesScreen onUnauthorized={handleUnauthorized} isAdmin={can('databases.backup')} />
             ) : view === 'environment' ? (
               <EnvironmentScreen
+                developerAccess={can('developer.manage')}
                 services={services}
                 isAdmin={can('env.apply')}
                 onUnauthorized={handleUnauthorized}
@@ -586,6 +587,7 @@ export default function App() {
               />
             ) : view === 'keys' ? (
               <KeysScreen
+                developerAccess={can('developer.manage')}
                 services={services ?? []}
                 onUnauthorized={handleUnauthorized}
                 isAdmin={can('keys.manage')}
@@ -647,6 +649,9 @@ export default function App() {
 
                 {services === null || services.length > 0 ? (
                   <ServicesList
+                    canHost={can('host.read')}
+                    refresh={servicesUpdatedAt ? Date.parse(servicesUpdatedAt) : 0}
+                    onUnauthorized={handleUnauthorized}
                     services={services}
                     onSelect={handleSelectService}
                     onDeleted={handleDeletedService}

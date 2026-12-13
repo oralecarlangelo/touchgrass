@@ -85,11 +85,13 @@ function toISO(value: string, linked?: string | null): string {
 
 export default function LogSearch({
   serviceId,
+  initialSource = 'containers',
   initialAfter,
   initialBefore,
   onUnauthorized,
 }: {
   serviceId: string;
+  initialSource?: Source;
   initialAfter?: string | null;
   initialBefore?: string | null;
   onUnauthorized: () => void;
@@ -97,12 +99,12 @@ export default function LogSearch({
   const [query, setQuery] = useState('');
   const [after, setAfter] = useState(() => initialAfter
     ? localDateTime(new Date(initialAfter))
-    : localDateTime(new Date(Date.now() - 60 * 60_000)));
+    : localDateTime(new Date(Date.now() - (initialSource === 'sdk' ? 24 : 1) * 60 * 60_000)));
   const [before, setBefore] = useState(() => initialBefore ? localDateTime(new Date(initialBefore)) : '');
   const [limit, setLimit] = useState<(typeof limitOptions)[number]>('100');
   const [stream, setStream] = useState<'all' | 'stdout' | 'stderr'>('all');
   const [level, setLevel] = useState<LevelFilter>('all');
-  const [source, setSource] = useState<Source>('containers');
+  const [source, setSource] = useState<Source>(initialSource);
   const [traceId, setTraceId] = useState('');
   const [lines, setLines] = useState<LogLine[] | null>(null);
   const [sdkLines, setSdkLines] = useState<SdkLogEntry[] | null>(null);

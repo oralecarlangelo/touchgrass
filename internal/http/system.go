@@ -4,10 +4,12 @@ import (
 	"errors"
 	"log/slog"
 	"strconv"
+	"time"
 
 	nethttp "net/http"
 
 	"github.com/oralecarlangelo/touchgrass/internal/model"
+	"github.com/oralecarlangelo/touchgrass/internal/service"
 )
 
 // maxHistoryHours bounds the history window query.
@@ -15,12 +17,13 @@ const maxHistoryHours = 168
 
 // imagesResponse is the daemon image list payload.
 type imagesResponse struct {
-	Images    []model.ImageView         `json:"images"`
-	Freshness model.CollectionFreshness `json:"freshness"`
-	Total     int                       `json:"total"`
-	Page      int                       `json:"page"`
-	PerPage   int                       `json:"per_page"`
-	Summary   model.ImageSummary        `json:"summary"`
+	DockerPollingDisabled bool                      `json:"docker_polling_disabled,omitempty"`
+	Images                []model.ImageView         `json:"images"`
+	Freshness             model.CollectionFreshness `json:"freshness"`
+	Total                 int                       `json:"total"`
+	Page                  int                       `json:"page"`
+	PerPage               int                       `json:"per_page"`
+	Summary               model.ImageSummary        `json:"summary"`
 }
 
 // handleDockerImages lists one filtered, sorted page of cached images.
@@ -35,12 +38,13 @@ func (s *Server) handleDockerImages(w nethttp.ResponseWriter, r *nethttp.Request
 	page := s.system.ImagePage(query)
 
 	writeJSON(w, s.logger, nethttp.StatusOK, imagesResponse{
-		Images:    page.Images,
-		Freshness: s.system.ImagesFreshness(),
-		Total:     page.Total,
-		Page:      page.Page,
-		PerPage:   page.PerPage,
-		Summary:   page.Summary,
+		DockerPollingDisabled: s.system.DockerPollingDisabled(),
+		Images:                page.Images,
+		Freshness:             s.system.ImagesFreshness(),
+		Total:                 page.Total,
+		Page:                  page.Page,
+		PerPage:               page.PerPage,
+		Summary:               page.Summary,
 	})
 }
 
@@ -57,8 +61,18 @@ func (s *Server) handlePruneImages(w nethttp.ResponseWriter, r *nethttp.Request)
 }
 
 // handleSystem returns the host + daemon + self snapshot.
-func (s *Server) handleSystem(w nethttp.ResponseWriter, r *nethttp.Request) {
-	writeJSON(w, s.logger, nethttp.StatusOK, s.system.CachedSnapshot())
+func (s *Server) handleSystem(w nethttp.ResponseWriter, _ *nethttp.Request) {
+	snapshot := struct {
+		model.SystemSnapshot
+		Cluster  *service.ClusterReport  `json:"cluster,omitempty"`
+		Machines []service.MachineStatus `json:"machines,omitempty"`
+	}{
+		SystemSnapshot: s.system.CachedSnapshot(),
+		Machines:       s.machines.Snapshot(time.Now()),
+		Cluster:        service.ReadClusterReport(s.clusterFile, time.Now()),
+	}
+
+	writeJSON(w, s.logger, nethttp.StatusOK, snapshot)
 }
 
 // fleetResponse is the latest-per-container fleet payload.

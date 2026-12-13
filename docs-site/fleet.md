@@ -104,3 +104,52 @@ Shapes and bounds are in the [REST API reference](./api/index.html){target="_sel
   resolved finding episodes to 2160 hours. Unresolved findings are preserved
   until an operator or complete recovery resolves them, subject to the total
   SQLite budget.
+
+## Virtual machines
+
+Set `TOUCHGRASS_MACHINES_FILE` to an absolute path to an operator-owned JSON array and set `TOUCHGRASS_REPORT_DIR` to a directory containing recent reports. Restart Touchgrass when changing the inventory. Without an inventory Fleet keeps its existing local view.
+
+```json
+[{"name":"worker-east","role":"Job processing","service_id":"jobs","console":"https://console.example.org/hosts/worker-east"}]
+```
+
+A trusted adapter should atomically replace `worker-east.json` every 30 seconds. Limit each reporter to its own file and keep the inventory outside the report directory. Each JSON report supplies an RFC 3339 UTC time in `at`, a systemd service state in `state` and an optional `release`. Fleet marks reports older than 90 seconds stale. Missing or malformed reports yield unknown status. The service state does not establish VM power or application readiness.
+
+The existing host.read permission protects the inventory. The optional service link opens the log search under the current user's permissions. The HTTPS console link leads to the provider's own sign-in. No cloud tokens or command execution are needed by the server.
+
+## Optional host collection modes
+
+Docker polling remains on by default. Set `TOUCHGRASS_DOCKER_POLLING=off` for a systemd-only collector and restart. The Fleet screen hides Docker inventory and daemon-only panels and keeps independent host samples and history. This option controls observation. Continue to restrict access to the Docker socket independently. When Docker polling is on, a failed daemon refresh retains the legacy combined freshness and separately exposes host freshness.
+
+The machine adapter can include CPU, used memory and used disk as percentages from 0 to 100, uptime_secs, restarts and an optional HTTP probe result of ready or failed. Use cpu_percent, memory_percent and disk_percent. Legacy state-only reports remain valid. Missing readings stay blank.
+
+### Multiple checks on one machine
+
+Run `python3 scripts/fleet/host.py /etc/fleet/host.json` on the observed host. A minimal configuration follows.
+
+```json
+{
+  "primary": "catalog",
+  "checks": [
+    {"name": "catalog", "kind": "http", "port": 8000, "path": "/ready"},
+    {"name": "jobs", "kind": "systemd", "target": "jobs.service"},
+    {"name": "cache", "kind": "redis", "host": "127.0.0.1"},
+    {"name": "store", "kind": "postgres", "host": "127.0.0.1"},
+    {"name": "proxy", "kind": "docker", "target": "edge-proxy"}
+  ]
+}
+```
+
+Use an operator-owned file. Set one primary and up to 32 uniquely named checks. Only the primary sets service state. HTTP accepts 2xx without following redirects. PostgreSQL uses pg_isready and Redis uses redis-cli PING. Those commands require local clients. TCP checks with host and port prove reachability only. Docker reads the named container health or running state through the reporter’s existing CLI context. Avoid granting a collector socket access. Use state targets for systemd and Docker. Use readiness targets only with a protocol probe. Independent failures remain visible alongside the primary state.
+
+Schedule every 30 seconds. Send stdout through the existing trusted per-host transport and atomically rename a complete file to the configured machine name. Match upload limits to the number of checks. A report sends names, check kinds, outcomes and available host metrics. It omits endpoint addresses. Host history retains up to 30 distinct collector observations in memory. A collector restart clears it. The newest report may arrive before the history sample. Service environment edits for machine targets belong to the external operator.
+
+## Kubernetes namespace preview
+
+Set `TOUCHGRASS_CLUSTER_REPORT` to an operator-owned JSON file on the collector. A separate read-only adapter can run `scripts/fleet/report.py --context CONTEXT --cluster-id STABLE_ID --namespace NAMESPACE` every 30 seconds. Supply an explicit kubeconfig to that process with permission to list Deployments and HPAs in the selected namespace only. Atomically rename the output into place on success. Avoid partial files. Grant the collector read access only. The collector does not need kubectl, a cluster credential or a control endpoint.
+
+The current preview supports one trusted namespace visible to host.read users. The default version 1 report contains names, workload UIDs, replica counts, timestamps and HPA recommendations including CPU utilization when available. Use `--pods` with namespace list access to ReplicaSets and pods to discover regular containers by controller UID. Add `--log-events` only with explicit get access to pods and pods/log. The adapter reads at most 12 running containers per report, up to 20 lines and 4096 bytes each. It forwards only timestamps and five fixed event categories (starting, ready, warning, error, fatal). Other messages are discarded. Deferred means the container was skipped. Unavailable means reading failed. No events does not guarantee an error-free service. Read full logs separately through your authorized operator console. Set `paused` to true with an empty deployments array to explicitly suspend observation during planned downtime. Reports over 256 KiB are rejected. After 90 seconds the view becomes stale. A missing report never means zero replicas. Unset the variable and restart to remove this panel. Kubernetes continues to manage scale independently.
+
+### Several services on the same host
+
+An inventory row may add a `services` object mapping service IDs to named checks, for example `{"catalog-ui":"site","catalog-jobs":"jobs"}`. Configure each observe-only service with its mapped target, such as `machine://east/checks/site`. A matching fresh check controls that service independently of the host’s primary service state. A mismatch, absent check or stale report gives unknown health. A systemd check indicates process state only. Fleet links each mapping to its own application logs. Existing service_id mappings keep their ready and state targets.

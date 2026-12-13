@@ -165,13 +165,17 @@ type SecurityFindingQuery struct {
 }
 
 type SecuritySummary struct {
-	Open             int               `json:"open"`
-	Critical         int               `json:"critical"`
-	High             int               `json:"high"`
-	Suppressed       int               `json:"suppressed"`
-	CoverageComplete bool              `json:"coverage_complete"`
-	LastObservedAt   *time.Time        `json:"last_observed_at,omitempty"`
-	Collectors       []CollectorStatus `json:"collectors"`
+	CollectorSuppressed int               `json:"collector_suppressed"`
+	CollectorHigh       int               `json:"collector_high"`
+	CollectorCritical   int               `json:"collector_critical"`
+	CollectorOpen       int               `json:"collector_open"`
+	Open                int               `json:"open"`
+	Critical            int               `json:"critical"`
+	High                int               `json:"high"`
+	Suppressed          int               `json:"suppressed"`
+	CoverageComplete    bool              `json:"coverage_complete"`
+	LastObservedAt      *time.Time        `json:"last_observed_at,omitempty"`
+	Collectors          []CollectorStatus `json:"collectors"`
 }
 
 type FindingSuppression struct {

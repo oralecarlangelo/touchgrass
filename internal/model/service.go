@@ -104,6 +104,7 @@ type ServiceSuggestion struct {
 
 // ServiceView is the API representation of a service with live state.
 type ServiceView struct {
+	ObserveOnly           bool             `json:"observe_only,omitempty"`
 	ID                    string           `json:"id"`
 	Name                  string           `json:"name"`
 	Strategy              Strategy         `json:"strategy"`
@@ -124,8 +125,9 @@ type ColorView struct {
 	HealthURL string `json:"health_url"`
 }
 
-// HealthProbeView is safe evidence from the HTTP check that produced service health.
+// HealthProbeView is safe evidence from the check that produced service health.
 type HealthProbeView struct {
+	Source     string    `json:"source,omitempty"`
 	CheckedAt  time.Time `json:"checked_at"`
 	DurationMS int64     `json:"duration_ms"`
 	StatusCode int       `json:"status_code,omitempty"`

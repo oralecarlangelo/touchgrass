@@ -123,3 +123,41 @@ every 5s with a 2k-line cap, retention sweeping on schedule. The two
 knobs that move disk are `TOUCHGRASS_LOGS_MAX_LINES` and
 `TOUCHGRASS_INGEST_MAX_OCCURRENCES` — size them from a day of real
 volume, then leave them alone.
+
+## Health and performance on separate hosts
+
+The service picker, Fleet and Performance use different evidence. Check each after installation.
+
+1. The service picker uses each service's health target. For an HTTP service, use a GET endpoint returning 200 from the collector's own network context. A shell on the same host can have different access. A timeout warrants checking service-level network restrictions. A WebSocket or systemd URI will fail an HTTP check.
+2. For observe-only recreate services, map the service ID in the [fixed machine inventory](/fleet). Set `health_url` to `machine://east/ready` for the machine named east. The local reporter must supply an active state and a successful `probe` value of `ready`. Use a real protocol check at the workload, for example a WebSocket opening handshake. Report `failed` on failure. For a process without a listener, `machine://east/state` checks only active state. It cannot prove progress through a queue. Keep deployment scripts disabled for these identities. Deployment and blue-green checks still require HTTP.
+3. Missing, mismatched and stale reports yield unknown. A failed check or inactive process yields unhealthy. Check the evidence and report time under the service overview and compare with Fleet. A fresh host heartbeat or successful SDK log proves neither readiness nor queue progress.
+4. On a collector without Docker access set `TOUCHGRASS_DOCKER_POLLING=off`. This disables local container polling, Docker log volume, Docker events and associated container scans. Past records remain available. It does not disable an explicitly configured database container command. Leave container settings empty on a host without Docker access.
+
+### Choose database sources independently
+
+For Performance, set the owning `TOUCHGRASS_PERFORMANCE_SERVICE_ID` to one registered service. This setting alone cannot collect data. Select at most one mode per engine. The existing Docker mode uses the exact container name on the collector's Docker engine. For standalone databases or containers on another host, use reachable private addresses. Install psql or redis-cli in the collector runtime as appropriate. No remote Docker daemon is required.
+
+Example with a separate PostgreSQL container and standalone Redis on a private network.
+
+```sh
+TOUCHGRASS_PERFORMANCE_SERVICE_ID=orders
+TOUCHGRASS_POSTGRES_CONTAINER=orders-db
+TOUCHGRASS_POSTGRES_USER=observer
+TOUCHGRASS_POSTGRES_DB=orders
+TOUCHGRASS_REDIS_ADDRESS=cache.internal:6380
+TOUCHGRASS_REDIS_TLS=on
+```
+
+For direct PostgreSQL replace the container line with `TOUCHGRASS_POSTGRES_ADDRESS=db.internal:5432`. For Docker Redis remove both Redis lines and set `TOUCHGRASS_REDIS_CONTAINER=orders-cache`. A conflicting pair, invalid address or missing owning service fails startup. For IPv6 use bracketed addresses. Direct mode only collects performance metrics. It grants no backup or restore operations.
+
+Use a dedicated monitoring role, private transport and verified certificates. Supply client authentication outside the UI, for example a private libpq passfile with PGSSLMODE=verify-full and a protected runtime secret for REDISCLI_AUTH. Never put passwords in addresses or commands. Check connectivity from the service sandbox before enabling a source. Nginx can run independently with an approved timing log mounted read-only at TOUCHGRASS_NGINX_TIMING_LOG. Never substitute a raw access log.
+
+After restarting the collector reload the browser. Inspect authenticated GET /api/services and /api/collectors/status across two refreshes. Confirm advancing timestamps, source ownership and expected disabled sources. If switching endpoints, verify new samples before retiring old access. Remove the new address and restore the previous source to roll back. Before downgrading to a build without machine targets, restore compatible health URLs.
+
+### Verify the runtime shown in the console
+
+- For multiple containers on one host, leave Docker polling enabled. Compare the container count with the local inventory, check the inventory timestamp and switch between individual containers, average and maximum in service Performance. The maximum is calculated independently for CPU and memory at each sample time. An unreachable enabled daemon should still show a collection problem.
+- For machine reports, Dashboard counts active reports and labels the collector filesystem. Check each report in Fleet. A missing report leaves power state unknown. Services with machine health targets show Observe only. Touch Grass refuses deploy and rollback for them and retains history.
+- With Docker polling off, Databases still shows the local store and configured targets. Storage retains host capacity and separately authorized object storage. Image changes and prune are disabled. Security keeps earlier episodes and separates collector incidents from workload findings. Disabled container scans provide no VM coverage.
+- Follow Service logs from Fleet and check Application for the last 24 hours. Container services default to Containers for the last hour. Explicit link bounds take priority. Both sources remain selectable. Activity shows up to 50 rows per source for the last day. The same message sent through two sources can appear twice.
+- Check that HTTP timing data belongs to the selected service and time window. Missing samples show as unavailable. A disabled collector can still have historical data. Check the collector timestamp before using a historical average as a live signal.

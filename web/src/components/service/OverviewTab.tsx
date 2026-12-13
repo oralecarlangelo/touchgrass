@@ -1,3 +1,4 @@
+import { isObserved } from '@/lib/runtime.ts';
 import { useCallback } from 'react';
 
 import { Badge } from '@/components/ui/badge';
@@ -22,6 +23,9 @@ import { formatTime, timeAgo } from '@/lib/format.ts';
 import { usePanelRead } from '@/lib/use-panel-read.ts';
 
 const healthProbeFailures: Record<string, string> = {
+  service_inactive: 'Service inactive',
+  readiness_failed: 'Readiness check failed',
+  report_unavailable: 'Report missing, stale or incomplete',
   timeout: 'Request timed out',
   canceled: 'Request canceled',
   connection_refused: 'Connection refused',
@@ -47,6 +51,7 @@ export default function OverviewTab({
   const notifications = usePanelRead(service.id, readNotes, 0, onUnauthorized);
   const issues = usePanelRead(service.id, readIssues, 0, onUnauthorized);
   const probe = service.health_probe;
+  const report = probe?.source === 'machine' || probe?.source === 'process';
   const probeResult = probe?.status_code
     ? `HTTP ${probe.status_code}`
     : healthProbeFailures[probe?.failure ?? ''] ?? 'Request could not be completed';
@@ -61,7 +66,7 @@ export default function OverviewTab({
       <div className="grid gap-4 sm:grid-cols-3">
         <Card>
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium">HTTP probe</CardTitle>
+            <CardTitle className="text-sm font-medium">{report ? 'Machine report' : 'HTTP probe'}</CardTitle>
           </CardHeader>
           <CardContent>
             <Badge variant={badgeVariant}>
@@ -69,7 +74,10 @@ export default function OverviewTab({
             </Badge>
             {probe ? (
               <p className="mt-2 text-sm text-muted-foreground">
-                {probeResult} in {probe.duration_ms} ms. Checked{' '}
+                {report
+                  ? (probe.failure ? healthProbeFailures[probe.failure] ?? 'Report unavailable'
+                    : probe.source === 'process' ? 'Process active' : 'Readiness passed')
+                  : probeResult + ' in ' + probe.duration_ms + ' ms'}. Checked{' '}
                 <time dateTime={probe.checked_at}>{new Date(probe.checked_at).toLocaleString()}</time>.
               </p>
             ) : (
@@ -120,7 +128,7 @@ export default function OverviewTab({
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <Card>
+        {(!isObserved(service) || service.containers.length > 0) && (<Card>
           <CardHeader>
             <CardTitle className="text-sm font-medium">
               Container runtime ({service.containers.length})
@@ -160,7 +168,7 @@ export default function OverviewTab({
               </Table>
             )}
           </CardContent>
-        </Card>
+        </Card>)}
 
         <Card>
           <CardHeader>

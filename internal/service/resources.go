@@ -39,19 +39,20 @@ type Retention struct {
 
 // SamplerConfig wires a Sampler.
 type SamplerConfig struct {
-	Services      *store.ServiceStore
-	Docker        StatsLister
-	Metrics       *store.MetricStore
-	Rules         *store.RuleStore
-	Notifications *store.NotificationStore
-	Deploys       *store.DeployStore
-	Occurrences   *store.OccurrenceStore
-	Issues        *store.IssueStore
-	IssueRules    *store.IssueRuleStore
-	Logs          *store.LogStore
-	SDKLogs       *store.SDKLogStore
-	Fleet         *store.FleetStore
-	Performance   *Performance
+	DisableDockerPolling bool
+	Services             *store.ServiceStore
+	Docker               StatsLister
+	Metrics              *store.MetricStore
+	Rules                *store.RuleStore
+	Notifications        *store.NotificationStore
+	Deploys              *store.DeployStore
+	Occurrences          *store.OccurrenceStore
+	Issues               *store.IssueStore
+	IssueRules           *store.IssueRuleStore
+	Logs                 *store.LogStore
+	SDKLogs              *store.SDKLogStore
+	Fleet                *store.FleetStore
+	Performance          *Performance
 	// Audit records who created or deleted an alert rule and who marked
 	// notifications read.
 	Audit     *Audit
@@ -63,29 +64,30 @@ type SamplerConfig struct {
 
 // Sampler collects metrics, evaluates alerts, and enforces retention.
 type Sampler struct {
-	services      *store.ServiceStore
-	docker        StatsLister
-	metrics       *store.MetricStore
-	rules         *store.RuleStore
-	notifications *store.NotificationStore
-	deploys       *store.DeployStore
-	occurrences   *store.OccurrenceStore
-	issues        *store.IssueStore
-	issueRules    *store.IssueRuleStore
-	logs          *store.LogStore
-	sdkLogs       *store.SDKLogStore
-	fleet         *store.FleetStore
-	performance   *Performance
-	audit         *Audit
-	interval      time.Duration
-	retention     Retention
-	logger        *slog.Logger
-	hostRoot      string
-	mutex         sync.Mutex
-	breaches      map[int64]breachState
-	spikes        map[int64]map[int64]bool
-	cpuMu         sync.Mutex
-	cpuLast       *cpuSample
+	disableDockerPolling bool
+	services             *store.ServiceStore
+	docker               StatsLister
+	metrics              *store.MetricStore
+	rules                *store.RuleStore
+	notifications        *store.NotificationStore
+	deploys              *store.DeployStore
+	occurrences          *store.OccurrenceStore
+	issues               *store.IssueStore
+	issueRules           *store.IssueRuleStore
+	logs                 *store.LogStore
+	sdkLogs              *store.SDKLogStore
+	fleet                *store.FleetStore
+	performance          *Performance
+	audit                *Audit
+	interval             time.Duration
+	retention            Retention
+	logger               *slog.Logger
+	hostRoot             string
+	mutex                sync.Mutex
+	breaches             map[int64]breachState
+	spikes               map[int64]map[int64]bool
+	cpuMu                sync.Mutex
+	cpuLast              *cpuSample
 }
 
 // breachState tracks one rule's ongoing breach episode.
@@ -101,26 +103,27 @@ func NewSampler(cfg SamplerConfig) *Sampler {
 		hostRoot = "/"
 	}
 	return &Sampler{
-		services:      cfg.Services,
-		docker:        cfg.Docker,
-		metrics:       cfg.Metrics,
-		rules:         cfg.Rules,
-		notifications: cfg.Notifications,
-		deploys:       cfg.Deploys,
-		occurrences:   cfg.Occurrences,
-		issues:        cfg.Issues,
-		issueRules:    cfg.IssueRules,
-		logs:          cfg.Logs,
-		sdkLogs:       cfg.SDKLogs,
-		fleet:         cfg.Fleet,
-		performance:   cfg.Performance,
-		audit:         cfg.Audit,
-		interval:      cfg.Interval,
-		retention:     cfg.Retention,
-		logger:        cfg.Logger,
-		hostRoot:      hostRoot,
-		breaches:      map[int64]breachState{},
-		spikes:        map[int64]map[int64]bool{},
+		disableDockerPolling: cfg.DisableDockerPolling,
+		services:             cfg.Services,
+		docker:               cfg.Docker,
+		metrics:              cfg.Metrics,
+		rules:                cfg.Rules,
+		notifications:        cfg.Notifications,
+		deploys:              cfg.Deploys,
+		occurrences:          cfg.Occurrences,
+		issues:               cfg.Issues,
+		issueRules:           cfg.IssueRules,
+		logs:                 cfg.Logs,
+		sdkLogs:              cfg.SDKLogs,
+		fleet:                cfg.Fleet,
+		performance:          cfg.Performance,
+		audit:                cfg.Audit,
+		interval:             cfg.Interval,
+		retention:            cfg.Retention,
+		logger:               cfg.Logger,
+		hostRoot:             hostRoot,
+		breaches:             map[int64]breachState{},
+		spikes:               map[int64]map[int64]bool{},
 	}
 }
 
@@ -163,6 +166,12 @@ func (s *Sampler) sample(ctx context.Context) {
 // collect records one sample per managed container, then the fleet and
 // host samples.
 func (s *Sampler) collect(ctx context.Context) error {
+	if s.disableDockerPolling {
+		s.sampleHost(ctx, time.Now().UTC())
+
+		return nil
+	}
+
 	defs, err := s.services.All(ctx)
 	if err != nil {
 		return fmt.Errorf("loading services: %w", err)

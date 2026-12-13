@@ -10,6 +10,8 @@ import { PanelError } from '../performance/PerformancePanel.tsx';
 import {
   fetchDeploys,
   fetchLogs,
+  listSdkLogs,
+  type SdkLogEntry,
   fetchOccurrences,
   type Deploy,
   type LogLine,
@@ -21,6 +23,7 @@ import { usePanelRead } from '@/lib/use-panel-read.ts';
 type Filter = 'all' | 'logs' | 'errors' | 'deploys';
 
 type Row =
+  | { kind: 'sdk'; ts: string; line: SdkLogEntry }
   | { kind: 'log'; ts: string; line: LogLine }
   | { kind: 'error'; ts: string; occurrence: Occurrence }
   | { kind: 'deploy'; ts: string; deploy: Deploy };
@@ -57,18 +60,26 @@ export default function ActivityTab({
   const readLogs = useCallback((signal: AbortSignal) => fetchLogs(serviceId, {
     after: new Date(since).toISOString(), limit: 50,
   }, signal), [serviceId, since]);
+  const readApplication = useCallback((signal: AbortSignal) => listSdkLogs(serviceId, {
+    after: new Date(since).toISOString(), limit: 50,
+  }, signal), [serviceId, since]);
+  const application = usePanelRead(serviceId, readApplication, windowEnd, onUnauthorized);
   const readOccurrences = useCallback((signal: AbortSignal) => fetchOccurrences(serviceId, 50, signal), [serviceId]);
   const readDeploys = useCallback((signal: AbortSignal) => fetchDeploys(serviceId, signal, 10), [serviceId]);
 
   const logs = usePanelRead(serviceId, readLogs, windowEnd, onUnauthorized);
   const occurrences = usePanelRead(serviceId, readOccurrences, windowEnd, onUnauthorized);
   const deploys = usePanelRead(serviceId, readDeploys, windowEnd, onUnauthorized);
-  const loading = logs.loading || occurrences.loading || deploys.loading;
+  const loading = application.loading || logs.loading || occurrences.loading || deploys.loading;
 
   const rows = useMemo(() => {
     const merged: Row[] = [];
 
-    for (const line of logs.data ?? []) {
+    for (const line of new Map((application.data ?? []).map(line => [line.id, line])).values()) {
+      merged.push({ kind: 'sdk', ts: line.ts, line });
+    }
+
+    for (const line of new Map((logs.data ?? []).map(line => [line.id, line])).values()) {
       merged.push({ kind: 'log', ts: line.ts, line });
     }
 
@@ -81,13 +92,14 @@ export default function ActivityTab({
     }
 
     return merged.filter((row) => rowTime(row) >= since).sort((a, b) => rowTime(b) - rowTime(a));
-  }, [logs.data, occurrences.data, deploys.data, since]);
+  }, [logs.data, application.data, occurrences.data, deploys.data, since]);
 
   const counts = useMemo(() => {
-    const counts = { all: rows.length, logs: 0, errors: 0, deploys: 0 };
+    const counts = { all: rows.length, logs: 0, sdk: 0, errors: 0, deploys: 0 };
 
     for (const row of rows) {
-      if (row.kind === 'log') {
+      if (row.kind === 'log' || row.kind === 'sdk') {
+        if (row.kind === 'sdk') counts.sdk += 1;
         counts.logs += 1;
       } else if (row.kind === 'error') {
         counts.errors += 1;
@@ -100,11 +112,11 @@ export default function ActivityTab({
   }, [rows]);
 
   const visible =
-    filter === 'all' ? rows : rows.filter((row) => row.kind === filterKind(filter));
+    filter === 'all' ? rows : rows.filter((row) => (row.kind === 'sdk' ? 'log' : row.kind) === filterKind(filter));
 
-  const visibleLoading = filter === 'all' ? loading : filter === 'logs' ? logs.loading :
+  const visibleLoading = filter === 'all' ? loading : filter === 'logs' ? logs.loading || application.loading :
     filter === 'errors' ? occurrences.loading : deploys.loading;
-  const hasVisibleError = (filter === 'all' || filter === 'logs') && logs.error !== null ||
+  const hasVisibleError = (filter === 'all' || filter === 'logs') && (logs.error !== null || application.error !== null) ||
     (filter === 'all' || filter === 'errors') && occurrences.error !== null ||
     (filter === 'all' || filter === 'deploys') && deploys.error !== null;
   const filters: { value: Filter; label: string }[] = [
@@ -134,7 +146,8 @@ export default function ActivityTab({
         </Button>
       </div>
 
-      <p className="text-muted-foreground text-xs">Last 24 hours · latest 50 logs, 50 errors, and 10 deploys</p>
+      <p className="text-muted-foreground text-xs">Last 24 hours · up to 50 logs per source, 50 errors, and 10 deploys · Application {application.error || application.loading ? '—' : counts.sdk} · Containers {logs.error || logs.loading ? '—' : counts.logs - counts.sdk}</p>
+      {(filter === 'all' || filter === 'logs') && <PanelError name="application logs" error={application.error} retry={application.retry} />}
       {(filter === 'all' || filter === 'logs') && <PanelError name="logs" error={logs.error} retry={logs.retry} />}
       {(filter === 'all' || filter === 'errors') && <PanelError name="errors" error={occurrences.error} retry={occurrences.retry} />}
       {(filter === 'all' || filter === 'deploys') && <PanelError name="deploys" error={deploys.error} retry={deploys.retry} />}
@@ -152,7 +165,12 @@ export default function ActivityTab({
       ) : (
         <ul className="divide-y divide-border rounded-md border">
           {visible.map((row) =>
-            row.kind === 'log' ? (
+            row.kind === 'sdk' ? (
+              <li key={'sdk-' + row.line.id} className="flex items-start gap-2 px-3 py-1.5 font-mono text-xs">
+                <span>{formatTime(row.ts)}</span><Badge variant="outline">Application</Badge>
+                <span className="min-w-0 break-words whitespace-pre-wrap">{stripAnsi(row.line.message)}</span>
+              </li>
+            ) : row.kind === 'log' ? (
               <LogLineRow key={`log-${row.line.id}`} line={row.line} anchor={false} />
             ) : row.kind === 'error' ? (
               <li key={`err-${row.occurrence.id}`}>

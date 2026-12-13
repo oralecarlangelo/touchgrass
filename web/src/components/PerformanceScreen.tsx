@@ -97,7 +97,8 @@ export default function PerformanceScreen({
   const postgres = usePanelRead(scope, hasScope && dependenciesOpen ? readPostgres : null, refresh, onUnauthorized);
   const redis = usePanelRead(scope, hasScope && dependenciesOpen ? readRedis : null, refresh, onUnauthorized);
   const collectors = usePanelRead('fleet', canFleet ? fetchCollectorStatuses : null, refresh, onUnauthorized);
-  const discovery = usePanelRead('fleet', canFleet && discoveryOpen ? fetchDatabases : null, refresh, onUnauthorized);
+  const dockerOff = collectors.data?.some((item) => item.source === 'docker_events' && item.last_error === 'disabled');
+  const discovery = usePanelRead('fleet', canFleet && discoveryOpen && !dockerOff ? fetchDatabases : null, refresh, onUnauthorized);
 
   const refreshing = summary.loading || collectors.loading;
   const collectorWarnings = (collectors.data ?? []).filter((collector) => {
@@ -167,7 +168,7 @@ export default function PerformanceScreen({
 
       <PanelError name="performance summary" error={summary.error} retry={summary.retry} />
       {summary.data !== null ? (
-        <PerformanceSummary summary={summary.data} routes={routes.data} />
+        <PerformanceSummary stale={summary.error !== null} summary={summary.data} routes={routes.data} />
       ) : summary.loading ? <PerformanceSummarySkeleton /> : null}
 
       {collectorWarnings.length > 0 && (
@@ -215,7 +216,7 @@ export default function PerformanceScreen({
         )}
       </DetailsPanel>
 
-      {summary.data !== null && (
+      {summary.data !== null && summary.error === null && (summary.data.http_observed ?? summary.data.request_count > 0) && (
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
@@ -262,7 +263,11 @@ export default function PerformanceScreen({
       )}
 
       {canFleet && (
-        <DetailsPanel title="Discover collector setup" description="Find Docker database sources" onChange={setDiscoveryOpen}>
+        <DetailsPanel title="Discover collector setup" description="Containers and standalone services" onChange={setDiscoveryOpen}>
+          <p className="text-sm">Choose one source per database. Set TOUCHGRASS_PERFORMANCE_SERVICE_ID to the owning service.
+            Use a container name on the local Docker engine, or a private host and port with psql or redis-cli installed on the collector.
+            Set TOUCHGRASS_REDIS_TLS=on for a TLS endpoint. Provide credentials separately on the server.</p>
+          {dockerOff && <p className="text-muted-foreground text-sm">Docker discovery is off. Standalone connections and mounted Nginx timing logs still work when configured.</p>}
           <PanelError name="discovered sources" error={discovery.error} retry={discovery.retry} />
           {discovery.loading && discovery.data === null && <p role="status">Loading discovered sources…</p>}
           {discovery.data?.inventory_status === 'current' && (

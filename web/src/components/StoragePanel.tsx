@@ -15,7 +15,9 @@ export default function StoragePanel({ revision, onUnauthorized }: { revision: n
   const [usageLoading, setUsageLoading] = useState(true);
   const [hostLoading, setHostLoading] = useState(true);
   const [refreshAttempt, setRefreshAttempt] = useState(0);
+  const showDocker = !host?.docker_polling_disabled;
   useEffect(() => {
+    if (!showDocker) return;
     const controller = new AbortController();
     setUsageLoading(true);
     void fetchStorageUsage(controller.signal).then((next) => {
@@ -26,7 +28,7 @@ export default function StoragePanel({ revision, onUnauthorized }: { revision: n
       setUsageError('Docker accounting unavailable.');
     }).finally(() => { if (!controller.signal.aborted) setUsageLoading(false); });
     return () => controller.abort();
-  }, [onUnauthorized, refreshAttempt, revision]);
+  }, [onUnauthorized, refreshAttempt, revision, showDocker]);
   useEffect(() => {
     const controller = new AbortController();
     setHostLoading(true);
@@ -39,7 +41,7 @@ export default function StoragePanel({ revision, onUnauthorized }: { revision: n
     }).finally(() => { if (!controller.signal.aborted) setHostLoading(false); });
     return () => controller.abort();
   }, [onUnauthorized, refreshAttempt, revision]);
-  const loading = usageLoading || hostLoading;
+  const loading = (showDocker && usageLoading) || hostLoading;
   const hostPending = host === null && hostLoading;
   const usagePending = usage === null && usageLoading;
   const used = host?.disk_used_bytes;
@@ -52,8 +54,9 @@ export default function StoragePanel({ revision, onUnauthorized }: { revision: n
     </CardHeader>
     <CardContent className="space-y-4">
       {hostError && <p role="alert" className="text-destructive text-sm">{hostError}{host === null ? '' : ' Showing last known host capacity.'}</p>}
-      {usageError && <p role="alert" className="text-destructive text-sm">{usageError}{usage === null ? '' : ' Showing last known Docker accounting.'}</p>}
-      {usage && (
+      {!showDocker && <p className="text-sm">Docker accounting and image management are off.</p>}
+      {showDocker && usageError && <p role="alert" className="text-destructive text-sm">{usageError}{usage === null ? '' : ' Showing last known Docker accounting.'}</p>}
+      {showDocker && usage && (
         <HeartbeatStatus
           label="Docker disk accounting heartbeat"
           state={snapshotHeartbeat(usage.freshness)}
@@ -64,13 +67,13 @@ export default function StoragePanel({ revision, onUnauthorized }: { revision: n
         />
       )}
       <div className="grid gap-4 sm:grid-cols-3">
-        <div><p className="text-muted-foreground text-sm">Host filesystem</p><p className="text-xl font-semibold">{hostPending ? 'Loading capacity…' : used == null || total == null ? 'Unavailable' : `${formatBytes(used)} / ${formatBytes(total)}`}</p></div>
+        <div><p className="text-muted-foreground text-sm">Host filesystem</p>{host?.hostname && <p className="text-sm">{host.hostname}</p>}<p className="text-xl font-semibold">{hostPending ? 'Loading capacity…' : used == null || total == null ? 'Unavailable' : `${formatBytes(used)} / ${formatBytes(total)}`}</p></div>
         <div><p className="text-muted-foreground text-sm">Available</p><p className="text-xl font-semibold">{hostPending ? 'Loading capacity…' : used == null || total == null ? 'Unavailable' : formatBytes(Math.max(0, total - used))}</p></div>
-        <div><p className="text-muted-foreground text-sm">Docker image layers (shared layers counted once)</p><p className="text-xl font-semibold">{usagePending ? 'Loading snapshot…' : usage?.image_layers_bytes == null ? 'Unavailable' : formatBytes(usage.image_layers_bytes)}</p></div>
+      {showDocker && <div><p className="text-muted-foreground text-sm">Docker image layers (shared layers counted once)</p><p className="text-xl font-semibold">{usagePending ? 'Loading snapshot…' : usage?.image_layers_bytes == null ? 'Unavailable' : formatBytes(usage.image_layers_bytes)}</p></div>}
       </div>
       {percent !== null && <><progress className="h-3 w-full" max={100} value={Math.min(100, percent)} aria-label="Host disk used" /><p className={percent >= 90 ? 'text-destructive text-sm font-medium' : 'text-muted-foreground text-sm'}>{percent.toFixed(1)}% used{percent >= 90 ? ' — low disk space. Review the largest consumers before the next deployment.' : ''}</p></>}
-      <p className="text-muted-foreground text-sm">Container sizes are writable layers only. Bind mounts, container logs, host logs and backups are not included below. Build cache can share image layers; these figures must not be added into a host total. Unreferenced volumes may still hold valuable data.</p>
-      {usage && usage.freshness.observed_at && <><p className="text-muted-foreground text-xs">{usage.entries.length} objects · largest first</p>
+      {showDocker && <p className="text-muted-foreground text-sm">Container sizes are writable layers only. Bind mounts, container logs, host logs and backups are not included below. Build cache can share image layers; these figures must not be added into a host total. Unreferenced volumes may still hold valuable data.</p>}
+      {showDocker && usage && usage.freshness.observed_at && <><p className="text-muted-foreground text-xs">{usage.entries.length} objects · largest first</p>
         <div className="max-h-96 overflow-auto"><table className="w-full text-left text-sm"><thead><tr><th className="p-2">Object</th><th className="p-2">Type</th><th className="p-2">Size</th><th className="p-2">Status</th></tr></thead><tbody>
           {usage.entries.map(entry => <tr className="border-t" key={`${entry.kind}:${entry.id}`}><td className="max-w-96 break-all p-2 font-mono text-xs">{entry.name}</td><td className="p-2">{entry.kind}</td><td className="whitespace-nowrap p-2">{entry.size_bytes === null ? 'Unknown' : formatBytes(entry.size_bytes)}</td><td className="p-2">{entry.status}</td></tr>)}
         </tbody></table>{usage.entries.length === 0 && <p className="py-4 text-sm">No volumes, writable layers or build cache reported.</p>}</div></>}

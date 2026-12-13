@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"strconv"
 	"strings"
 	"time"
@@ -15,14 +16,17 @@ import (
 type RedisConfig struct {
 	Runner    Runner
 	Container string
+	Address   string
+	TLS       bool
 	Timeout   time.Duration
 }
 
 // Redis collects privacy-safe Redis aggregate statistics.
 type Redis struct {
-	runner    Runner
-	container string
-	timeout   time.Duration
+	runner  Runner
+	command string
+	args    []string
+	timeout time.Duration
 }
 
 var redisSections = []string{"clients", "memory", "stats", "persistence", "cpu", "commandstats", "keyspace"}
@@ -46,7 +50,18 @@ func NewRedis(cfg RedisConfig) *Redis {
 	if timeout <= 0 {
 		timeout = defaultSourceTimeout
 	}
-	return &Redis{runner: runner, container: cfg.Container, timeout: timeout}
+
+	command, args := "docker", []string{"exec", cfg.Container, "redis-cli", "--raw"}
+	if cfg.Address != "" {
+		host, port, _ := net.SplitHostPort(cfg.Address) // Validated at startup.
+
+		command, args = "redis-cli", []string{"--raw", "-h", host, "-p", port}
+		if cfg.TLS {
+			args = append(args, "--tls")
+		}
+	}
+
+	return &Redis{runner: runner, command: command, args: args, timeout: timeout}
 }
 
 // Collect reads named INFO sections and SLOWLOG LEN only.
@@ -94,8 +109,10 @@ func (r *Redis) Collect(ctx context.Context) (model.RedisSnapshot, error) {
 func (r *Redis) run(ctx context.Context, command ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
-	args := []string{"exec", r.container, "redis-cli", "--raw"}
-	return r.runner.Run(ctx, "docker", append(args, command...)...)
+
+	args := append([]string{}, r.args...)
+
+	return r.runner.Run(ctx, r.command, append(args, command...)...)
 }
 
 func parseRedisMetrics(section, raw string) (map[string]model.NumericSample, error) {

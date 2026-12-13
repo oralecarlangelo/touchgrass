@@ -1,3 +1,6 @@
+import { fetchSystem } from '@/lib/api.ts';
+import { usePanelRead } from '@/lib/use-panel-read.ts';
+import { isObserved, runtimeLabel } from '@/lib/runtime.ts';
 import { lazy, Suspense, useEffect, useState } from 'react';
 
 import { Badge } from '@/components/ui/badge';
@@ -54,6 +57,9 @@ export default function ServiceWorkspace({
     setTab(initialTab);
   }, [initialTab, service.id]);
 
+  const observed = isObserved(service);
+  const hosts = usePanelRead(service.id, observed && can('host.read') && tab === 'overview' ? fetchSystem : null,
+    Date.parse(service.health_probe?.checked_at ?? '') || 0, onUnauthorized);
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
@@ -68,10 +74,10 @@ export default function ServiceWorkspace({
               : service.health === 'healthy' ? 'default' : 'destructive'
           }
         >
-          HTTP probe: {serviceStatusStale ? `stale (${service.health})` : service.health}
+          {service.health_probe?.source ? 'Machine report' : 'HTTP probe'}: {serviceStatusStale ? `stale (${service.health})` : service.health}
         </Badge>
         <span className="text-muted-foreground text-sm">
-          {service.strategy}
+          {runtimeLabel(service)}
           {service.live_color !== '' && ` · live ${service.live_color}`}
         </span>
       </div>
@@ -97,24 +103,35 @@ export default function ServiceWorkspace({
 
         <Suspense fallback={<p className="text-muted-foreground py-6 text-sm" role="status">Loading tab…</p>}>
           <TabsContent value="overview">
+            {observed && tab === 'overview' && (
+              <div className="mb-3 text-sm">
+                {hosts.error && <button className="underline" onClick={hosts.retry}>Host unavailable · Retry</button>}
+                {hosts.data?.machines?.filter(m => m.service_id === service.id || Boolean(m.services?.[service.id])).map(m => (
+                  <p key={m.name}><a className="underline" href="#/fleet">{m.name}</a> · {hosts.error ? 'last known' : m.state} · Release {m.release || 'unknown'}</p>
+                ))}
+                {service.health_probe?.source === 'process' && <p>Process state alone cannot verify queue progress.</p>}
+              </div>
+            )}
             {tab === 'overview' && (
               <OverviewTab service={service} statusStale={serviceStatusStale} onUnauthorized={onUnauthorized} />
             )}
           </TabsContent>
           <TabsContent value="deploys">
+            {observed && <p className="mb-3 text-sm">Observe only. Releases are managed outside Touch Grass. Deployment history is available below.</p>}
             {tab === 'deploys' && (
               <DeploysTab
                 service={service}
                 onServiceChanged={onServiceChanged}
                 onUnauthorized={onUnauthorized}
-                canTrigger={can('deploy.trigger', service.id)}
-                canRecord={can('deploy.record', service.id)}
+                canTrigger={!observed && can('deploy.trigger', service.id)}
+                canRecord={!observed && can('deploy.record', service.id)}
                 recordAs={recordsAsSelf(session) ? session.username : null}
               />
             )}
           </TabsContent>
           <TabsContent value="environment">
-            {tab === 'environment' && (
+            {observed && <p className="text-sm">Environment managed externally. This machine report has no file or restart controls.</p>}
+            {!observed && tab === 'environment' && (
               <EnvironmentTab
                 service={service}
                 access={envAccessFor(can, service.id, session.username)}
@@ -124,11 +141,11 @@ export default function ServiceWorkspace({
           </TabsContent>
           <TabsContent value="performance">
             {tab === 'performance' && (
-              <PerformanceTab serviceId={service.id} onUnauthorized={onUnauthorized} />
+              <PerformanceTab showContainers={!observed || service.containers.length > 0} serviceId={service.id} onUnauthorized={onUnauthorized} />
             )}
           </TabsContent>
           <TabsContent value="logs">
-            {tab === 'logs' && <LogSearch serviceId={service.id} onUnauthorized={onUnauthorized} />}
+            {tab === 'logs' && <LogSearch key={service.id} initialSource={observed ? 'sdk' : 'containers'} serviceId={service.id} onUnauthorized={onUnauthorized} />}
           </TabsContent>
           <TabsContent value="activity">
             {tab === 'activity' && (

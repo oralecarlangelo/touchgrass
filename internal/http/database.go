@@ -16,7 +16,10 @@ import (
 // handleDatabases serves the latest heartbeat without synchronous probes.
 func (s *Server) handleDatabases(w nethttp.ResponseWriter, _ *nethttp.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, s.logger, nethttp.StatusOK, s.database.Databases())
+
+	snapshot := s.database.Databases()
+	snapshot.DockerPollingDisabled = s.system != nil && s.system.DockerPollingDisabled()
+	writeJSON(w, s.logger, nethttp.StatusOK, snapshot)
 }
 
 // backupsResponse is the backup list payload.

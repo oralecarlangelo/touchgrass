@@ -3,7 +3,7 @@ import { KeyRound, RefreshCw, Terminal } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { developerCommand, developerOverview, isUnauthorized } from '@/lib/api.ts';
+import { type DeveloperOverview, developerCommand, developerOverview, isUnauthorized } from '@/lib/api.ts';
 import { usePanelRead } from '@/lib/use-panel-read.ts';
 import { timeAgo } from '@/lib/format.ts';
 
@@ -246,6 +246,7 @@ export default function DeveloperAccess({
           <>
             <p className="text-muted-foreground">
               MCP clients use separate grants. SDK keys only send events.
+              {data.installation && <span className="block break-all">Installation {data.installation}</span>}
             </p>
             {!env && <p>This service has no developer manifest.</p>}
             {!grants.length && <p>No developer grants for this service.</p>}
@@ -266,7 +267,7 @@ export default function DeveloperAccess({
                     <p className="text-xs text-muted-foreground">
                       Issued by {g.Issuer} · Expires {moment(g.Expires)} · Last used{' '}
                       {g.LastUsed ? timeAgo(new Date(g.LastUsed * 1000).toISOString()) : 'never'} ·{' '}
-                      {g.ID.slice(0, 8)}
+                      Grant {g.ID} · {g.Services.length} services
                     </p>
                   </div>
                   {state === 'Active' &&
@@ -301,11 +302,16 @@ export default function DeveloperAccess({
           </>
         )}
         {tab === 'Connect MCP' && (
-          <div className="space-y-3">
+          <div className="min-w-0 space-y-3">
             <h3 className="flex gap-2 font-semibold">
-              <Terminal className="size-4" />
-              Local Codex connection
+              <Terminal className="size-4" />Local Codex connection
             </h3>
+            {data.installation && (
+              <ProfileSetup key={selected} installation={data.installation}
+                grants={grants.filter((g) => !g.Revoked && g.Expires > now)} />
+            )}
+            <details open={!data.installation}>
+              <summary className="cursor-pointer">Legacy single-system setup</summary>
             <ol className="list-decimal space-y-1 pl-5">
               <li>Install touchgrass-mcp and open the private tunnel to the developer listener.</li>
               <li>
@@ -328,6 +334,7 @@ export default function DeveloperAccess({
               For a connection error, check tools.sock and the tunnel. For a denial, verify scope and expiry
               before retrying. Never paste credentials into chat.
             </p>
+            </details>
           </div>
         )}
         {tab === 'Requests' && (
@@ -422,5 +429,68 @@ export default function DeveloperAccess({
         </Dialog>
       </CardContent>
     </Card>
+  );
+}
+
+function ProfileSetup({ installation, grants }: {
+  installation: string;
+  grants: DeveloperOverview['grants'];
+}) {
+  const [name, setName] = useState('');
+  const [id, setId] = useState('');
+  const [copied, setCopied] = useState('');
+  const grant = grants.find((g) => g.ID === id);
+  const valid = /^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/.test(name);
+  const tools = [
+    'list_services',
+    ...(grant?.Logs ? ['search_logs', 'summarize_logs', 'get_trace'] : []),
+    ...(grant?.Metadata ? ['get_env_status'] : []),
+    ...(grant?.Propose ? ['propose_env_change', 'get_change_status'] : []),
+  ];
+  const cli = 'touchgrass-mcp --profile ' + name;
+  const config = [
+    '[mcp_servers.touchgrass_' + name.replace(/-/g, '_') + ']',
+    'command = "touchgrass-mcp"',
+    'args = ["--profile", "' + name + '"]',
+    'enabled_tools = ' + JSON.stringify(tools),
+  ].join('\n');
+  return (
+    <section className="min-w-0 space-y-3">
+      <p className="break-all">Installation <code>{installation}</code></p>
+      {!grants.length ? <p>Create a grant for this service to pair a profile.</p> : (
+        <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+          <label className="min-w-0">Developer grant
+            <select className={field} value={id} onChange={(e) => {setId(e.target.value); setCopied('');}}>
+              <option value="">Select a grant</option>
+              {grants.map((g) => <option key={g.ID} value={g.ID}>{g.Label} · {g.Environment} · {g.Subject} · {g.ID}</option>)}
+            </select>
+          </label>
+          <label className="min-w-0">Local profile
+            <input className={field} value={name} placeholder="example-dev" maxLength={32}
+              onChange={(e) => {setName(e.target.value); setCopied('');}} />
+          </label>
+        </div>
+      )}
+      {name && !valid && <p role="alert">Use lowercase letters, digits and internal hyphens only.</p>}
+      {grant && valid && (
+        <>
+          <p className="break-words">{grant.Subject} · {grant.Environment} · {grant.Services.join(', ')} · Expires {moment(grant.Expires)}</p>
+          <p>Replace HOST with a verified SSH host. Keep the tunnel open and run the pairing command in a second terminal. Enter the credential only at the hidden prompt.</p>
+          <pre className="whitespace-pre-wrap break-all rounded-md bg-muted p-3">{[
+            cli + ' --init',
+            'ssh -N -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes -L "$HOME/.config/touchgrass/profiles/' + name + '/tools.sock:127.0.0.1:8100" HOST',
+            cli + ' --pair ' + installation + ' ' + grant.ID,
+            cli + ' --check',
+          ].join('\n')}</pre>
+          <p>Use this entry in the trusted project’s .codex/config.toml. Replace any legacy entry for this system and start a new session.</p>
+          <pre className="whitespace-pre-wrap break-all rounded-md bg-muted p-3">{config}</pre>
+          <Button variant="outline" onClick={async () => {
+            try {await navigator.clipboard.writeText(config); setCopied('Configuration copied.');}
+            catch {setCopied('Select and copy the configuration above.');}
+          }}>Copy project configuration</Button>
+          <span role="status">{copied}</span>
+        </>
+      )}
+    </section>
   );
 }

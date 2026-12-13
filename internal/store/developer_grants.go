@@ -255,3 +255,12 @@ func (s *DeveloperStore) Transition(ctx context.Context, c Change, next string) 
 
 	return changedOne(result)
 }
+
+// Installation returns the database identity used to detect misrouted tunnels.
+func (s *DeveloperStore) Installation(ctx context.Context) (string, error) {
+	var id string
+
+	err := s.db.read.QueryRowContext(ctx, "SELECT installation FROM developer_installation WHERE singleton=1").Scan(&id)
+
+	return id, err
+}

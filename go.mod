@@ -11,6 +11,7 @@ require (
 	github.com/samber/oops v1.23.2
 	go.uber.org/goleak v1.3.0
 	golang.org/x/crypto v0.57.0
+	golang.org/x/term v0.46.0
 	modernc.org/sqlite v1.59.0
 )
 

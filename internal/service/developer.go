@@ -221,6 +221,11 @@ func (d *Developer) issue(ctx context.Context, g store.Grant) (credential, error
 	return credential{Grant: g, Token: token}, nil
 }
 
+// Installation returns the stable identity for private operator pairing.
+func (d *Developer) Installation(ctx context.Context) (string, error) {
+	return d.records.Installation(ctx)
+}
+
 // Overview returns the operator queue and grant inventory.
 func (d *Developer) Overview(ctx context.Context) (any, error) {
 	grants, err := d.records.Grants(ctx)
@@ -238,9 +243,13 @@ func (d *Developer) Overview(ctx context.Context) (any, error) {
 		return nil, err
 	}
 
+	installation, err := d.Installation(ctx)
+	if err != nil {
+		return nil, err
+	}
 	m, err := d.manifests()
 
-	return map[string]any{"grants": grants, "changes": changes, "history": history, "services": m}, err
+	return map[string]any{"installation": installation, "grants": grants, "changes": changes, "history": history, "services": m}, err
 }
 
 // Manage accepts only fleet administrator commands.

@@ -54,7 +54,13 @@ func schema(def definition) map[string]any {
 	return map[string]any{schemaType: "object", "properties": properties, "additionalProperties": false, "required": strings.Fields(def.required)}
 }
 
-func call(ctx context.Context, dir, name string, args []byte) ([]byte, error) {
+func (p profile) call(ctx context.Context, name string, args []byte) ([]byte, error) {
+	if p.name != "" {
+		return p.verifiedCall(ctx, name, args)
+	}
+
+	dir := p.dir
+
 	token, err := readGrant(dir)
 	if err != nil {
 		return nil, err
@@ -96,29 +102,29 @@ func call(ctx context.Context, dir, name string, args []byte) ([]byte, error) {
 	return data, nil
 }
 
-// Run starts stdio or checks pairing without printing credentials.
-func Run(ctx context.Context, check bool) error {
-	home, err := os.UserHomeDir()
-	if err != nil {
+func (p profile) run(ctx context.Context, check bool) error {
+	if p.name == "" {
+		info, err := os.Lstat(p.dir)
+		if err != nil || !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
+			return errors.New("create ~/.config/touchgrass with mode 0700")
+		}
+	} else if err := p.load(); err != nil {
 		return err
 	}
 
-	dir := filepath.Join(home, ".config", "touchgrass")
-
-	info, err := os.Lstat(dir)
-	if err != nil || !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
-		return errors.New("create ~/.config/touchgrass with mode 0700")
-	}
-
 	if check {
-		_, err = call(ctx, dir, "list_services", nil)
+		_, err := p.call(ctx, "list_services", nil)
+		if err == nil {
+			p.report()
+		}
+
 		return err
 	}
 
 	server := sdk.NewServer(&sdk.Implementation{Name: "touchgrass", Version: "1.0.0"}, nil)
 	for _, def := range tools {
 		server.AddTool(&sdk.Tool{Name: def.name, Description: def.description, InputSchema: schema(def)}, func(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
-			data, err := call(ctx, dir, def.name, req.Params.Arguments)
+			data, err := p.call(ctx, def.name, req.Params.Arguments)
 			if err != nil {
 				data = []byte(err.Error())
 			}

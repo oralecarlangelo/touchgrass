@@ -78,10 +78,12 @@ func (s *DeveloperStore) Signals(ctx context.Context, q DeveloperQuery) ([]Signa
 		var line Signal
 
 		var route, code string
+
 		err := r.Scan(&line.ID, &line.Time, &line.Service, &line.Level, &line.Event, &line.Status, &line.Release, &line.Count, &route, &code)
 		if line.Event != "other" && slices.Contains(q.Routes[line.Service], route) {
 			line.Route = route
 		}
+
 		if line.Event != "other" && slices.Contains(q.ErrorCodes[line.Service], code) {
 			line.ErrorCode = code
 		}

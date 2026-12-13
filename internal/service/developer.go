@@ -118,11 +118,13 @@ func (d *Developer) manifests() (map[string]Manifest, error) {
 				return nil, errDeveloper
 			}
 		}
+
 		for _, code := range v.ErrorCodes {
 			if !safeID.MatchString(code) {
 				return nil, errDeveloper
 			}
 		}
+
 		for name, r := range v.Entries {
 			if !envName.MatchString(name) || !validRequirement(r) {
 				return nil, errDeveloper

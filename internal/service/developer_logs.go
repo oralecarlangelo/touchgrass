@@ -110,14 +110,16 @@ func (d *Developer) developerLogs(ctx context.Context, c *toolCall) (any, error)
 		q.Events = slices.DeleteFunc(q.Events, func(event string) bool { return !slices.Contains(c.manifest[id].Events, event) })
 	}
 
-	if !q.Summary && q.Source != "containers" {
+	if !q.Summary && q.Source == developerSDK {
 		q.Routes = make(map[string][]string)
 		q.ErrorCodes = make(map[string][]string)
+
 		for _, id := range in.Services {
 			q.Routes[id] = c.manifest[id].Routes
 			q.ErrorCodes[id] = c.manifest[id].ErrorCodes
 		}
 	}
+
 	levels, err := normalizeSDKLogLevels(in.Level)
 	if err != nil {
 		return nil, err

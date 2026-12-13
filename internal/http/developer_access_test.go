@@ -91,9 +91,12 @@ func TestDeveloperProjection(t *testing.T) {
 	t.Parallel()
 	f := newDeveloperFixture(t)
 	line := model.SDKLog{ServiceID: sampleID, Ts: time.Now(), Level: "error", Severity: 17, Message: "do not return sensitive text", TraceID: "trace-a"}
-	line.Attributes = map[string]model.SDKLogAttribute{"route": {Value: "/tasks/sensitive", Type: "string"}, "errorCode": {Value: "sensitive", Type: "string"}}
+
+	const textType = "string"
+
+	line.Attributes = map[string]model.SDKLogAttribute{"route": {Value: "/tasks/sensitive", Type: textType}, "errorCode": {Value: "sensitive", Type: textType}}
 	second := line
-	second.Attributes = map[string]model.SDKLogAttribute{"route": {Value: "/tasks/:id", Type: "string"}, "errorCode": {Value: "TASK_FAILED", Type: "string"}}
+	second.Attributes = map[string]model.SDKLogAttribute{"route": {Value: "/tasks/:id", Type: textType}, "errorCode": {Value: "TASK_FAILED", Type: textType}}
 
 	second.Message = "request.done"
 	if _, err := store.NewSDKLogStore(f.db).InsertBatch(t.Context(), []model.SDKLog{line, second}); err != nil {

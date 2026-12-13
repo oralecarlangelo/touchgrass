@@ -235,6 +235,51 @@ paths:
         '202': { description: Update job accepted }
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /developer-grants:
+    get:
+      x-touchgrass-capability: developer.manage
+      x-touchgrass-scope: fleet
+      operationId: listDeveloperGrants
+      responses:
+        '200': { description: Developer access result }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      x-touchgrass-capability: developer.manage
+      x-touchgrass-scope: fleet
+      operationId: createDeveloperGrant
+      responses:
+        '200': { description: Developer access result }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /developer-grants/{id}/rotate:
+    post:
+      x-touchgrass-capability: developer.manage
+      x-touchgrass-scope: fleet
+      operationId: rotateDeveloperGrant
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Developer access result }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /developer-grants/{id}/revoke:
+    post:
+      x-touchgrass-capability: developer.manage
+      x-touchgrass-scope: fleet
+      operationId: revokeDeveloperGrant
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Developer access result }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /developer-grants/changes/{id}/review:
+    post:
+      x-touchgrass-capability: developer.manage
+      x-touchgrass-scope: fleet
+      operationId: reviewDeveloperChange
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Developer access result }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /users:
     get:
       x-touchgrass-capability: users.manage
@@ -3458,13 +3503,14 @@ components:
         health_probe_configured: { type: boolean }
         health_probe:
           type: object
-          description: Latest HTTP probe evidence for the configured recreate service or live blue-green color. The container runtime state is reported separately.
+          description: Latest HTTP or machine report evidence for the configured recreate service or live blue-green color. The container runtime state is reported separately.
           required: [checked_at, duration_ms]
           properties:
+            source: { type: string, enum: [machine, process] }
             checked_at: { type: string, format: date-time }
             duration_ms: { type: integer, minimum: 0 }
             status_code: { type: integer }
-            failure: { type: string, enum: [canceled, timeout, connection_refused, dns_failed, request_failed] }
+            failure: { type: string, enum: [canceled, timeout, connection_refused, dns_failed, request_failed, report_unavailable, service_inactive, readiness_failed] }
         colors:
           type: array
           items:
@@ -3891,6 +3937,61 @@ components:
       type: object
       required: [hostname, os, arch, self]
       properties:
+        docker_polling_disabled: { type: boolean }
+        host_freshness:
+          type: object
+          properties:
+            observed_at: { type: string, format: date-time }
+            stale: { type: boolean }
+            complete: { type: boolean }
+        cluster:
+          type: object
+          properties:
+            version: { type: integer }
+            cluster: { type: string }
+            namespace: { type: string }
+            at: { type: string, format: date-time }
+            stale: { type: boolean }
+            deployments:
+              type: array
+              items:
+                type: object
+                properties:
+                  name: { type: string }
+                  uid: { type: string }
+                  desired: { type: integer }
+                  current: { type: integer }
+                  ready: { type: integer }
+                  available: { type: integer }
+                  updated: { type: integer }
+                  scaling:
+                    type: object
+                    properties:
+                      minimum: { type: integer }
+                      maximum: { type: integer }
+                      recommended: { type: ['integer', 'null'] }
+                      cpu: { type: ['integer', 'null'] }
+                      target: { type: ['integer', 'null'] }
+                      limited: { type: boolean }
+        machines:
+          type: array
+          items:
+            type: object
+            required: [name, role, state]
+            properties:
+              name: { type: string }
+              role: { type: string }
+              state: { type: string, description: Service state or stale or unknown }
+              release: { type: string }
+              observed_at: { type: string, format: date-time }
+              service_id: { type: string }
+              console: { type: string, format: uri }
+              cpu_percent: { type: number }
+              memory_percent: { type: number }
+              disk_percent: { type: number }
+              uptime_secs: { type: integer }
+              restarts: { type: integer }
+              probe: { type: string, enum: [ready, failed] }
         hostname: { type: string }
         os: { type: string }
         arch: { type: string }

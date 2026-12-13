@@ -507,3 +507,29 @@ func TestSystemSnapshotUsesConfiguredHostRoot(t *testing.T) {
 		t.Fatalf("missing host root disk = %v/%v, want unavailable", snapshot.DiskUsedBytes, snapshot.DiskTotalBytes)
 	}
 }
+
+func TestHostFreshnessIndependentOfDaemon(t *testing.T) {
+	t.Parallel()
+
+	daemon := &countingDaemonQuerier{stubDaemonQuerier: stubDaemonQuerier{infoErr: errors.New("offline")}}
+	system := testSystem(t, daemon)
+
+	if err := system.Refresh(t.Context()); err == nil {
+		t.Fatal("expected docker failure")
+	}
+
+	snapshot := system.CachedSnapshot()
+	if !snapshot.Freshness.Stale || snapshot.HostFreshness.Stale || snapshot.HostFreshness.ObservedAt == nil {
+		t.Fatal("daemon failure must not age the host measurement")
+	}
+
+	disabled := NewSystem(SystemConfig{DisableDockerPolling: true, Docker: daemon, Logger: slog.New(slog.DiscardHandler)})
+	if err := disabled.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	snapshot = disabled.CachedSnapshot()
+	if !snapshot.DockerPollingDisabled || snapshot.Freshness.Stale || daemon.calls() != 1 {
+		t.Fatal("disabled polling contacted Docker or invalidated the host")
+	}
+}

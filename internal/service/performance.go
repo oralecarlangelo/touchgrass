@@ -76,9 +76,10 @@ type PerformanceAnomaly struct {
 
 // PerformanceSummary is the global/service overview response.
 type PerformanceSummary struct {
-	Start      time.Time `json:"start"`
-	End        time.Time `json:"end"`
-	Resolution string    `json:"resolution"`
+	HTTPObserved bool      `json:"http_observed"`
+	Start        time.Time `json:"start"`
+	End          time.Time `json:"end"`
+	Resolution   string    `json:"resolution"`
 	PerformanceSnapshot
 	Previous  PerformanceSnapshot  `json:"previous"`
 	Anomalies []PerformanceAnomaly `json:"anomalies"`
@@ -148,7 +149,8 @@ func (p *Performance) Summary(ctx context.Context, query model.PerformanceQuery)
 	currentSnapshot := summarizeHTTP(current)
 	previousSnapshot := summarizeHTTP(previous)
 	return PerformanceSummary{
-		Start: query.Start, End: query.End, Resolution: query.Resolution,
+		HTTPObserved: len(current) > 0,
+		Start:        query.Start, End: query.End, Resolution: query.Resolution,
 		PerformanceSnapshot: currentSnapshot, Previous: previousSnapshot,
 		Anomalies: rankAnomalies(currentSnapshot, previousSnapshot),
 	}, nil

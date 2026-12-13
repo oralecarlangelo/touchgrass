@@ -35,6 +35,7 @@ export type Capability =
   | 'databases.backup'
   | 'databases.restore'
   | 'services.manage'
+  | 'developer.manage'
   | 'users.manage'
   | 'updates.manage';
 

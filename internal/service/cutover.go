@@ -155,6 +155,10 @@ func (c *Cutover) StartDeploy(ctx context.Context, serviceID, actor string) (str
 		return "", fmt.Errorf("%w: service %q deploy config is invalid", ErrInvalidInput, def.ID)
 	}
 
+	if machineTarget(cfg) {
+		return "", fmt.Errorf("%w: machine reports are observe-only", ErrInvalidInput)
+	}
+
 	return c.beginDeploy(ctx, def, cfg, actor)
 }
 
@@ -183,6 +187,10 @@ func (c *Cutover) StartRollback(ctx context.Context, serviceID, actor string) (s
 			c.logger.Error("rollback misconfigured", "service", def.ID, "error", err)
 
 			return "", fmt.Errorf("%w: service %q rollback config is invalid", ErrInvalidInput, def.ID)
+		}
+
+		if machineTarget(cfg) {
+			return "", fmt.Errorf("%w: machine reports are observe-only", ErrInvalidInput)
 		}
 
 		return c.beginRecreateRollback(ctx, def, cfg, actor)

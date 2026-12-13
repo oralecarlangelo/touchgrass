@@ -135,6 +135,9 @@ export function collectorState(status: CollectorStatusView): CollectorState {
 }
 
 export function collectorGuidance(status: CollectorStatusView): string | null {
+  if (status.last_error === 'disabled' && ['docker_events', 'security_posture', 'security_process', 'log_volume'].includes(status.source)) {
+    return 'Docker polling is off. SDK logs and external sources are independent.';
+  }
   switch (status.last_error) {
     case 'postgres_statements_unavailable':
       return 'Core metrics are available. Enable pg_stat_statements for query-level coverage.';
@@ -163,9 +166,9 @@ export function collectorGuidance(status: CollectorStatusView): string | null {
     case 'nginx':
       return 'Set TOUCHGRASS_NGINX_TIMING_LOG and TOUCHGRASS_PERFORMANCE_SERVICE_ID to collect HTTP timings.';
     case 'postgres':
-      return 'Set TOUCHGRASS_POSTGRES_CONTAINER, user, database, and TOUCHGRASS_PERFORMANCE_SERVICE_ID.';
+      return 'Choose TOUCHGRASS_POSTGRES_CONTAINER or TOUCHGRASS_POSTGRES_ADDRESS (host:port). Set the user, database and TOUCHGRASS_PERFORMANCE_SERVICE_ID.';
     case 'redis':
-      return 'Set TOUCHGRASS_REDIS_CONTAINER and TOUCHGRASS_PERFORMANCE_SERVICE_ID.';
+      return 'Choose TOUCHGRASS_REDIS_CONTAINER or TOUCHGRASS_REDIS_ADDRESS (host:port) and set TOUCHGRASS_PERFORMANCE_SERVICE_ID.';
     case 'security_diff':
       return 'Set TOUCHGRASS_SECURITY_DIFF_INTERVAL to enable writable-layer scans.';
     default:
@@ -184,7 +187,7 @@ export function collectorSetupSnippet(
       .filter((collector) => !collectorLastSuccessAt(collector) || collectorState(collector) === 'disabled')
       .map((collector) => collector.source),
   );
-  const service = services.find((candidate) => candidate.id === serviceId) ?? services[0];
+  const service = services.find((candidate) => candidate.id === serviceId) ?? (services.length === 1 ? services[0] : undefined);
   if (service === undefined) {
     return '';
   }
@@ -207,7 +210,7 @@ export function collectorSetupSnippet(
   if (redis !== undefined) {
     lines.push(`TOUCHGRASS_REDIS_CONTAINER=${JSON.stringify(redis)}`);
   }
-  return lines.length === 1 && !missing.has('nginx') ? '' : lines.join('\n');
+  return lines.length === 1 ? '' : lines.join('\n');
 }
 
 export function collectorLastSuccessAt(status: CollectorStatusView): string | null {

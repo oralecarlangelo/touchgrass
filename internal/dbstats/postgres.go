@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +18,7 @@ const defaultSourceTimeout = 5 * time.Second
 type PostgresConfig struct {
 	Runner    Runner
 	Container string
+	Address   string
 	User      string
 	Database  string
 	Timeout   time.Duration
@@ -25,6 +27,7 @@ type PostgresConfig struct {
 // Postgres collects privacy-safe PostgreSQL aggregate statistics.
 type Postgres struct {
 	runner  Runner
+	command string
 	args    []string
 	timeout time.Duration
 }
@@ -61,7 +64,7 @@ var postgresCumulative = map[string]bool{
 }
 
 // NewPostgres builds a PostgreSQL collector. Configuration values are passed
-// as individual docker arguments and never through a shell.
+// as individual arguments and never through a shell.
 func NewPostgres(cfg PostgresConfig) *Postgres {
 	runner := cfg.Runner
 	if runner == nil {
@@ -71,9 +74,16 @@ func NewPostgres(cfg PostgresConfig) *Postgres {
 	if timeout <= 0 {
 		timeout = defaultSourceTimeout
 	}
-	return &Postgres{runner: runner, timeout: timeout, args: []string{
-		"exec", cfg.Container, "psql", "-X", "-A", "-t", "-F", "\t", "-U", cfg.User, "-d", cfg.Database, "-c",
-	}}
+
+	command, args := "docker", []string{"exec", cfg.Container, "psql"}
+	if cfg.Address != "" {
+		host, port, _ := net.SplitHostPort(cfg.Address) // Validated at startup.
+		command, args = "psql", []string{"-w", "-h", host, "-p", port}
+	}
+
+	args = append(args, "-X", "-A", "-t", "-F", "\t", "-U", cfg.User, "-d", cfg.Database, "-c")
+
+	return &Postgres{runner: runner, timeout: timeout, command: command, args: args}
 }
 
 // Collect reads all supported aggregate views. Optional view failures are
@@ -136,7 +146,8 @@ func (p *Postgres) statementsErrorCategory(ctx context.Context) string {
 func (p *Postgres) query(ctx context.Context, query string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, p.timeout)
 	defer cancel()
-	return p.runner.Run(ctx, "docker", append(append([]string{}, p.args...), query)...)
+
+	return p.runner.Run(ctx, p.command, append(append([]string{}, p.args...), query)...)
 }
 
 func parsePostgresMetrics(raw string) (map[string]float64, error) {

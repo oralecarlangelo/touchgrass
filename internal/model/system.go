@@ -105,17 +105,19 @@ type CollectionFreshness struct {
 // never an error. CPUPercent is null on the first snapshot — usage
 // needs two /proc/stat samples to form a delta.
 type SystemSnapshot struct {
-	Hostname       string              `json:"hostname"`
-	OS             string              `json:"os"`
-	Arch           string              `json:"arch"`
-	UptimeSecs     *int64              `json:"uptime_secs"`
-	Load1          *float64            `json:"load_1"`
-	CPUPercent     *float64            `json:"cpu_percent"`
-	MemUsedBytes   *int64              `json:"mem_used_bytes"`
-	MemTotalBytes  *int64              `json:"mem_total_bytes"`
-	DiskUsedBytes  *int64              `json:"disk_used_bytes"`
-	DiskTotalBytes *int64              `json:"disk_total_bytes"`
-	Docker         *DaemonSnapshot     `json:"docker"`
-	Self           SelfSnapshot        `json:"self"`
-	Freshness      CollectionFreshness `json:"freshness"`
+	HostFreshness         CollectionFreshness `json:"host_freshness"`
+	DockerPollingDisabled bool                `json:"docker_polling_disabled,omitempty"`
+	Hostname              string              `json:"hostname"`
+	OS                    string              `json:"os"`
+	Arch                  string              `json:"arch"`
+	UptimeSecs            *int64              `json:"uptime_secs"`
+	Load1                 *float64            `json:"load_1"`
+	CPUPercent            *float64            `json:"cpu_percent"`
+	MemUsedBytes          *int64              `json:"mem_used_bytes"`
+	MemTotalBytes         *int64              `json:"mem_total_bytes"`
+	DiskUsedBytes         *int64              `json:"disk_used_bytes"`
+	DiskTotalBytes        *int64              `json:"disk_total_bytes"`
+	Docker                *DaemonSnapshot     `json:"docker"`
+	Self                  SelfSnapshot        `json:"self"`
+	Freshness             CollectionFreshness `json:"freshness"`
 }

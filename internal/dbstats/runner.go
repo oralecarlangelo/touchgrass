@@ -19,7 +19,7 @@ type commandRunner struct{}
 func NewCommandRunner() Runner { return commandRunner{} }
 
 func (commandRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
-	//nolint:gosec // callers use the docker literal and fixed commands plus validated config.
+	//nolint:gosec // callers use literal docker, psql or redis-cli and fixed commands plus validated config.
 	output, err := exec.CommandContext(ctx, name, args...).Output()
 	if err != nil {
 		return nil, fmt.Errorf("running %s: %w", name, err)

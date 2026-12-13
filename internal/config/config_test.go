@@ -536,3 +536,25 @@ func TestLoadReadsProcessEnv(t *testing.T) {
 		t.Errorf("Load() = %+v, want %+v", cfg, expected)
 	}
 }
+
+func TestPerformanceSourceChoice(t *testing.T) {
+	t.Parallel()
+
+	env := map[string]string{"TOUCHGRASS_POSTGRES_ADDRESS": "db:5432", "TOUCHGRASS_PERFORMANCE_SERVICE_ID": "orders"}
+
+	value := func(key string) string { return env[key] }
+	if _, err := loadPerformance(value, databaseConfig{redisContainer: "cache"}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := loadPerformance(value, databaseConfig{container: "db"}); err == nil {
+		t.Fatal("ambiguous postgres source")
+	}
+
+	for _, invalid := range []string{"db", "db:0", "db:65536", "user@db:5432", "http://db:5432"} {
+		env["TOUCHGRASS_POSTGRES_ADDRESS"] = invalid
+		if _, err := loadPerformance(value, databaseConfig{}); err == nil {
+			t.Fatal(invalid)
+		}
+	}
+}

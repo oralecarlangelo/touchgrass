@@ -236,3 +236,15 @@ describe('ImagesScreen', () => {
     expect(item.textContent).toContain("This is the image's only name. Delete the image instead.");
   });
 });
+
+it('keeps host capacity and bucket browsing independent when Docker is disabled', async () => {
+  handler = url => {
+    if (url.pathname === '/api/system') return { status: 200, body: { hostname: 'west', docker_polling_disabled: true } };
+    if (url.pathname === '/api/docker/images') return { status: 200, body: { ...listBody([]), docker_polling_disabled: true } };
+  };
+  render(<ImagesScreen isAdmin onUnauthorized={vi.fn()} />);
+  await screen.findByText('west');
+  await waitFor(() => expect(screen.queryByText('Docker images')).toBeNull());
+  expect(screen.queryByText(/Clear leftovers/)).toBeNull();
+  expect(screen.getByText('Browse object storage')).toBeTruthy();
+});

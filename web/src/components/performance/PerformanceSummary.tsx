@@ -62,10 +62,16 @@ export function PerformanceSummarySkeleton() {
 export default function PerformanceSummary({
   summary,
   routes,
+  stale = false,
 }: {
+  stale?: boolean;
   summary: PerformanceSummaryView;
   routes: PerformanceRouteRow[] | null;
 }) {
+  if (stale) return <p className="text-muted-foreground text-sm">HTTP metrics unavailable. Refresh failed.</p>;
+  if (!(summary.http_observed ?? summary.request_count > 0)) {
+    return <p className="text-muted-foreground rounded-md border p-4 text-sm">HTTP metrics unavailable. No HTTP samples in this time range.</p>;
+  }
   const slowRoutes = routes?.filter((route) => route.p95_ms >= 1_000).length;
 
   return (

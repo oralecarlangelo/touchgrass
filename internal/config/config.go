@@ -2,6 +2,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -111,7 +112,8 @@ type Config struct {
 	// Env is dev (Vite proxy) or prod (embedded UI).
 	Env string
 	// HostRoot is the host filesystem root used for disk reporting.
-	HostRoot string
+	HostRoot             string
+	DisableDockerPolling bool
 	// MetricsInterval paces metric sampling.
 	MetricsInterval time.Duration
 	// InventoryInterval paces authoritative all-state reconciliation.
@@ -157,6 +159,9 @@ type Config struct {
 	LogPollInterval time.Duration
 	// PostgresContainer is the postgres container name; empty disables postgres.
 	PostgresContainer string
+	PostgresAddress   string
+	RedisAddress      string
+	RedisTLS          bool
 	// PostgresUser is the local-trust postgres role for health and jobs.
 	PostgresUser string
 	// PostgresDB is the database health checks and backups target.
@@ -273,9 +278,11 @@ type storageConfig struct {
 }
 
 type performanceConfig struct {
-	nginxTimingLog string
-	serviceID      string
-	interval       time.Duration
+	postgresAddress, redisAddress string
+	redisTLS                      bool
+	nginxTimingLog                string
+	serviceID                     string
+	interval                      time.Duration
 }
 
 type securityEventConfig struct {
@@ -286,6 +293,11 @@ type securityEventConfig struct {
 
 // load resolves configuration using getenv so tests can stub the environment.
 func load(getenv func(string) string) (Config, error) {
+	mode := getenv("TOUCHGRASS_DOCKER_POLLING")
+	if mode != "" && mode != "on" && mode != "off" {
+		return Config{}, errors.New("TOUCHGRASS_DOCKER_POLLING must be on or off")
+	}
+
 	listen, err := loadListen(getenv)
 	if err != nil {
 		return Config{}, err
@@ -326,47 +338,49 @@ func load(getenv func(string) string) (Config, error) {
 	}
 
 	return Config{
-		Addr:                          listen.addr,
-		DB:                            listen.db,
-		Env:                           listen.env,
-		HostRoot:                      listen.hostRoot,
-		MetricsInterval:               schedule.metrics,
-		InventoryInterval:             schedule.inventory,
-		InventoryWorkers:              schedule.inventoryWorkers,
-		SecurityProcessInterval:       schedule.securityProcess,
-		SecurityWorkers:               schedule.securityWorkers,
-		SecurityDiffInterval:          schedule.securityDiff,
-		RetentionMetrics:              schedule.retentionMetrics,
-		RetentionNotifications:        schedule.retentionNotifications,
-		RetentionDeploys:              schedule.retentionDeploys,
-		AdminPassword:                 admin.password,
-		CookieSecure:                  admin.secure,
-		EnvKeyFile:                    admin.envKeyFile,
-		EnvKey:                        admin.envKey,
-		WatchInterval:                 schedule.watch,
-		CutoverTimeout:                schedule.cutoverTimeout,
-		RetentionErrors:               schedule.retentionErrors,
-		MaxOccurrences:                ingest.maxOccurrences,
-		RetentionLogs:                 schedule.retentionLogs,
-		RetentionSDKLogs:              schedule.retentionSDKLogs,
-		MaxLogLines:                   ingest.maxLogLines,
-		LogPollInterval:               schedule.logPoll,
-		PostgresContainer:             database.container,
-		PostgresUser:                  database.user,
-		PostgresDB:                    database.dbName,
-		BackupDir:                     database.backupDir,
-		BackupKeep:                    database.backupKeep,
-		BackupInterval:                database.backupInterval,
-		RedisContainer:                database.redisContainer,
-		ScriptsDir:                    listen.scriptsDir,
-		MaintenanceInterval:           storage.maintenanceInterval,
-		SQLiteMaxBytes:                storage.maxBytes,
-		SQLiteBackupDir:               storage.backupDir,
-		SQLiteBackupKeep:              storage.backupKeep,
-		RetentionPerformance:          storage.retentionPerformance,
-		RetentionPerformanceHourly:    storage.retentionPerformanceHourly,
-		NginxTimingLog:                performance.nginxTimingLog,
-		PerformanceServiceID:          performance.serviceID,
+		Addr:                       listen.addr,
+		DB:                         listen.db,
+		Env:                        listen.env,
+		HostRoot:                   listen.hostRoot,
+		DisableDockerPolling:       mode == "off",
+		MetricsInterval:            schedule.metrics,
+		InventoryInterval:          schedule.inventory,
+		InventoryWorkers:           schedule.inventoryWorkers,
+		SecurityProcessInterval:    schedule.securityProcess,
+		SecurityWorkers:            schedule.securityWorkers,
+		SecurityDiffInterval:       schedule.securityDiff,
+		RetentionMetrics:           schedule.retentionMetrics,
+		RetentionNotifications:     schedule.retentionNotifications,
+		RetentionDeploys:           schedule.retentionDeploys,
+		AdminPassword:              admin.password,
+		CookieSecure:               admin.secure,
+		EnvKeyFile:                 admin.envKeyFile,
+		EnvKey:                     admin.envKey,
+		WatchInterval:              schedule.watch,
+		CutoverTimeout:             schedule.cutoverTimeout,
+		RetentionErrors:            schedule.retentionErrors,
+		MaxOccurrences:             ingest.maxOccurrences,
+		RetentionLogs:              schedule.retentionLogs,
+		RetentionSDKLogs:           schedule.retentionSDKLogs,
+		MaxLogLines:                ingest.maxLogLines,
+		LogPollInterval:            schedule.logPoll,
+		PostgresContainer:          database.container,
+		PostgresUser:               database.user,
+		PostgresDB:                 database.dbName,
+		BackupDir:                  database.backupDir,
+		BackupKeep:                 database.backupKeep,
+		BackupInterval:             database.backupInterval,
+		RedisContainer:             database.redisContainer,
+		ScriptsDir:                 listen.scriptsDir,
+		MaintenanceInterval:        storage.maintenanceInterval,
+		SQLiteMaxBytes:             storage.maxBytes,
+		SQLiteBackupDir:            storage.backupDir,
+		SQLiteBackupKeep:           storage.backupKeep,
+		RetentionPerformance:       storage.retentionPerformance,
+		RetentionPerformanceHourly: storage.retentionPerformanceHourly,
+		NginxTimingLog:             performance.nginxTimingLog,
+		PerformanceServiceID:       performance.serviceID,
+		PostgresAddress:            performance.postgresAddress, RedisAddress: performance.redisAddress, RedisTLS: performance.redisTLS,
 		PerformanceInterval:           performance.interval,
 		SecurityEventLog:              securityEvents.path,
 		SecurityEventServiceID:        securityEvents.serviceID,
@@ -404,11 +418,26 @@ func loadPerformance(getenv func(string) string, database databaseConfig) (perfo
 		return performanceConfig{}, fmt.Errorf("invalid %s %q: want absolute path", nginxTimingLogEnvVar, path)
 	}
 	serviceID := strings.TrimSpace(getenv(performanceServiceIDEnvVar))
-	if (path != "" || database.container != "" || database.redisContainer != "") && serviceID == "" {
+
+	pg, redis := getenv("TOUCHGRASS_POSTGRES_ADDRESS"), getenv("TOUCHGRASS_REDIS_ADDRESS")
+	if err := validateSource(pg, database.container); err != nil {
+		return performanceConfig{}, fmt.Errorf("postgres: %w", err)
+	}
+
+	if err := validateSource(redis, database.redisContainer); err != nil {
+		return performanceConfig{}, fmt.Errorf("redis: %w", err)
+	}
+
+	tls := getenv("TOUCHGRASS_REDIS_TLS")
+	if tls != "" && (redis == "" || (tls != "on" && tls != "off")) {
+		return performanceConfig{}, errors.New("TOUCHGRASS_REDIS_TLS requires an address and on or off")
+	}
+
+	if (pg != "" || redis != "" || path != "" || database.container != "" || database.redisContainer != "") && serviceID == "" {
 		return performanceConfig{}, fmt.Errorf("%s is required when a performance source is enabled", performanceServiceIDEnvVar)
 	}
 
-	return performanceConfig{nginxTimingLog: path, serviceID: serviceID, interval: interval}, nil
+	return performanceConfig{postgresAddress: pg, redisAddress: redis, redisTLS: tls == "on", nginxTimingLog: path, serviceID: serviceID, interval: interval}, nil
 }
 
 // loadStorage validates bounded SQLite maintenance settings.
@@ -815,4 +844,23 @@ func parseDuration(getenv func(string) string, name, def string) (time.Duration,
 	}
 
 	return duration, nil
+}
+
+func validateSource(address, container string) error {
+	if address == "" {
+		return nil
+	}
+
+	if container != "" {
+		return errors.New("choose either a container or an address")
+	}
+
+	host, port, err := net.SplitHostPort(address)
+
+	number, portErr := strconv.ParseUint(port, 10, 16)
+	if err != nil || portErr != nil || number == 0 || host == "" || strings.ContainsAny(host, "/@?#=, \t\r\n") || strings.HasPrefix(host, "-") {
+		return errors.New("expected host:port without credentials")
+	}
+
+	return nil
 }

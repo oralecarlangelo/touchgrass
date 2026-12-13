@@ -114,11 +114,12 @@ function ContainerMetrics({ metrics, stale, asOf }: { metrics: Metric[] | null; 
     [metrics],
   );
   const series = useMemo(() => {
+    const maximum = container === ':max';
     const rows = (metrics ?? [])
-      .filter((metric) => container === 'all' || metric.container_name === container)
+      .filter((metric) => container === 'all' || maximum || metric.container_name === container)
       .sort((left, right) => left.sampled_at.localeCompare(right.sampled_at));
 
-    if (container !== 'all') {
+    if (container !== 'all' && !maximum) {
       return rows.map((metric) => ({
         at: shortTime(metric.sampled_at),
         cpu: Number(metric.cpu_percent.toFixed(1)),
@@ -135,11 +136,11 @@ function ContainerMetrics({ metrics, stale, asOf }: { metrics: Metric[] | null; 
         cpuCount: 0,
         memCount: 0,
       };
-      bucket.cpu += metric.cpu_percent;
+      bucket.cpu = maximum ? Math.max(bucket.cpu, metric.cpu_percent) : bucket.cpu + metric.cpu_percent;
       bucket.cpuCount += 1;
       const memory = memPercent(metric);
       if (memory !== null) {
-        bucket.mem += memory;
+        bucket.mem = maximum ? Math.max(bucket.mem, memory) : bucket.mem + memory;
         bucket.memCount += 1;
       }
       buckets.set(metric.sampled_at, bucket);
@@ -149,8 +150,8 @@ function ContainerMetrics({ metrics, stale, asOf }: { metrics: Metric[] | null; 
       .sort(([left], [right]) => left.localeCompare(right))
       .map(([at, bucket]) => ({
         at: shortTime(at),
-        cpu: Number((bucket.cpu / bucket.cpuCount).toFixed(1)),
-        mem: bucket.memCount === 0 ? null : Number((bucket.mem / bucket.memCount).toFixed(1)),
+        cpu: Number((maximum ? bucket.cpu : bucket.cpu / bucket.cpuCount).toFixed(1)),
+        mem: bucket.memCount === 0 ? null : Number((maximum ? bucket.mem : bucket.mem / bucket.memCount).toFixed(1)),
       }));
   }, [metrics, container]);
   const latest = useMemo(() => latestByContainer(metrics ?? []), [metrics]);
@@ -169,6 +170,7 @@ function ContainerMetrics({ metrics, stale, asOf }: { metrics: Metric[] | null; 
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">all containers (avg)</SelectItem>
+              <SelectItem value=":max">all containers (max)</SelectItem>
               {containers.map((name) => (
                 <SelectItem key={name} value={name}>
                   {name}
@@ -266,9 +268,11 @@ function ContainerMetrics({ metrics, stale, asOf }: { metrics: Metric[] | null; 
 }
 
 export default function PerformanceTab({
+  showContainers = true,
   serviceId,
   onUnauthorized,
 }: {
+  showContainers?: boolean;
   serviceId: string;
   onUnauthorized: () => void;
 }) {
@@ -288,7 +292,7 @@ export default function PerformanceTab({
   const readPostgres = useCallback((signal: AbortSignal) => fetchPerformancePostgres(filters, signal), [filters]);
   const readRedis = useCallback((signal: AbortSignal) => fetchPerformanceRedis(filters, signal), [filters]);
 
-  const metrics = usePanelRead(serviceId, hasService ? readMetrics : null, windowEnd, onUnauthorized);
+  const metrics = usePanelRead(serviceId, hasService && showContainers ? readMetrics : null, windowEnd, onUnauthorized);
   const summary = usePanelRead(scope, hasService ? readSummary : null, windowEnd, onUnauthorized);
   const timeline = usePanelRead(scope, hasService && timelineOpen ? readTimeline : null, windowEnd, onUnauthorized);
   const routes = usePanelRead(scope, hasService && routesOpen ? readRoutes : null, windowEnd, onUnauthorized);
@@ -346,11 +350,11 @@ export default function PerformanceTab({
 
       <PanelError name="performance summary" error={summary.error} retry={summary.retry} />
       {summary.data !== null ? (
-        <PerformanceSummary summary={summary.data} routes={routes.data} />
+        <PerformanceSummary stale={summary.error !== null} summary={summary.data} routes={routes.data} />
       ) : summary.loading ? <PerformanceSummarySkeleton /> : null}
 
       <PanelError name="container metrics" error={metrics.error} retry={metrics.retry} />
-      {(metrics.loading || metrics.data !== null) && <ContainerMetrics metrics={metrics.data} stale={metrics.error !== null} asOf={Date.now()} />}
+      {showContainers && (metrics.loading || metrics.data !== null) && <ContainerMetrics metrics={metrics.data} stale={metrics.error !== null} asOf={Date.now()} />}
 
       <DetailsPanel title="Timeline" description="Compare service events over time" onChange={setTimelineOpen}>
         <PanelError name="timeline" error={timeline.error} retry={timeline.retry} />
@@ -373,7 +377,7 @@ export default function PerformanceTab({
         )}
       </DetailsPanel>
 
-      {summary.data !== null && summary.data.anomalies.length > 0 && (
+      {summary.data !== null && summary.error === null && (summary.data.http_observed ?? summary.data.request_count > 0) && summary.data.anomalies.length > 0 && (
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-sm">

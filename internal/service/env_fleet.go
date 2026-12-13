@@ -60,6 +60,10 @@ func (e *Env) FleetSummary(ctx context.Context, all bool, ids []string) ([]model
 
 func (e *Env) fleetTarget(def model.Service) model.EnvFleetSummary {
 	view := model.EnvFleetSummary{ServiceID: def.ID}
+	if externallyManaged(def) {
+		view.Reason = model.EnvReasonNotConfigured
+		return view
+	}
 	if !e.Enabled() {
 		view.Reason = model.EnvReasonKeyMissing
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -294,4 +295,44 @@ func startRollbackSoon(t *testing.T, cutover *Cutover, serviceID string) string 
 	t.Fatal("StartRollback() never cleared the deploy conflict")
 
 	return ""
+}
+
+func TestMachineReportsRefuseDeployment(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	cutover, db, _ := testCutover(t, nil, nil, stubProber{})
+	script := writeTempFile(t, "#!/bin/sh\nexit 0\n", 0o755)
+
+	raw, err := json.Marshal(model.RecreateConfig{Service: testAdminService, HealthURL: "machine://east/state", DeployScript: script, RollbackScript: script})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := store.NewServiceStore(db).UpdateConfig(ctx, testServiceAdminFE, raw); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, start := range []func(context.Context, string, string) (string, error){cutover.StartDeploy, cutover.StartRollback} {
+		if _, err := start(ctx, testServiceAdminFE, testActor); !errors.Is(err, ErrInvalidInput) || !strings.Contains(err.Error(), "observe-only") {
+			t.Fatalf("expected observe-only refusal, got %v", err)
+		}
+	}
+}
+
+func TestDockerOffRefusesImageChanges(t *testing.T) {
+	t.Parallel()
+
+	system := &System{disableDockerPolling: true}
+	ctx := context.Background()
+	_, prune := system.PruneImages(ctx)
+	_, remove := system.DeleteImage(ctx, "test")
+	_, tag := system.TagImage(ctx, "test", "latest")
+
+	_, untag := system.UntagImage(ctx, "test", "latest")
+	for _, err := range []error{prune, remove, tag, untag} {
+		if !errors.Is(err, ErrInvalidInput) {
+			t.Errorf("expected disabled image operation, got %v", err)
+		}
+	}
 }

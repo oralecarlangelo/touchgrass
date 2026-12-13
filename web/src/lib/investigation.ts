@@ -1,6 +1,7 @@
 import type { Notification } from './api.ts';
 
 export interface InvestigationRange {
+  source?: 'sdk' | 'containers';
   serviceId?: string;
   start?: string;
   end?: string;
@@ -34,12 +35,14 @@ export function readInvestigation(hash: string): InvestigationRange {
   const serviceId = params.get('service_id') || undefined;
   const start = timeBound(params.get('start'));
   const end = timeBound(params.get('end'));
-  return { ...(serviceId && { serviceId }), ...(start && { start }), ...(end && { end }) };
+  const source = params.get('source');
+  return { ...((source === 'sdk' || source === 'containers') && { source }), ...(serviceId && { serviceId }), ...(start && { start }), ...(end && { end }) };
 }
 
 export function investigationHref(view: InvestigationView, filters: InvestigationRange): string {
   const params = new URLSearchParams();
   const serviceId = filters.serviceId?.trim();
+  if (view === 'logs' && filters.source) params.set('source', filters.source);
   if (serviceId) params.set('service_id', serviceId);
 
   const start = timeBound(filters.start);

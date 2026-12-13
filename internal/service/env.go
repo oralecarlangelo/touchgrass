@@ -214,6 +214,9 @@ func (e *Env) resolve(ctx context.Context, serviceID string) (envTarget, error) 
 		return envTarget{}, err
 	}
 
+	if externallyManaged(def) {
+		return envTarget{}, ErrEnvNotConfigured
+	}
 	if e.key == nil {
 		return envTarget{}, ErrEnvKeyMissing
 	}

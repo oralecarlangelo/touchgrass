@@ -1,3 +1,4 @@
+import { isObserved } from '@/lib/runtime.ts';
 import { useState } from 'react';
 
 import {
@@ -57,6 +58,7 @@ export default function LogsScreen({
         <LogSearch
           key={`${effectiveId}:${hash}`}
           serviceId={effectiveId}
+          initialSource={filters.source ?? (isObserved(services.find(item => item.id === effectiveId)) ? 'sdk' : 'containers')}
           initialAfter={filters.start}
           initialBefore={filters.end}
           onUnauthorized={onUnauthorized}

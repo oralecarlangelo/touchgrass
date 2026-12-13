@@ -50,11 +50,15 @@ init({
   key: process.env.TOUCHGRASS_KEY ?? '',
 });`;
 
+import DeveloperAccess from './DeveloperAccess.tsx';
+
 export default function KeysScreen({
+  developerAccess,
   services,
   onUnauthorized,
   isAdmin,
 }: {
+  developerAccess?: boolean;
   services: ServiceView[];
   onUnauthorized: () => void;
   isAdmin: boolean;
@@ -141,6 +145,7 @@ export default function KeysScreen({
         </Select>
       </div>
 
+      {developerAccess && <DeveloperAccess key={effectiveId} selected={effectiveId} onUnauthorized={onUnauthorized} />}
       <Card>
         <CardHeader>
           <CardTitle className="text-sm font-medium">SDK ingest keys</CardTitle>

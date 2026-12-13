@@ -15,6 +15,11 @@ GET /api/self-update	403	403	403
 POST /api/self-update	403	403	403
 POST /api/auth/password	reach	reach	reach
 GET /api/events	reach	reach	reach
+GET /api/developer-grants	403	403	403
+POST /api/developer-grants	403	403	403
+POST /api/developer-grants/{id}/rotate	403	403	403
+POST /api/developer-grants/{id}/revoke	403	403	403
+POST /api/developer-grants/changes/{id}/review	403	403	403
 GET /api/users	403	403	403
 POST /api/users	403	403	403
 POST /api/users/{id}/password	403	403	403

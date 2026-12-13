@@ -510,8 +510,13 @@ func (s *SecurityStore) Summary(ctx context.Context) (model.SecuritySummary, err
 		COALESCE(SUM(CASE WHEN status IN ('open','acknowledged') THEN 1 ELSE 0 END), 0),
 		COALESCE(SUM(CASE WHEN status IN ('open','acknowledged') AND severity = 'critical' THEN 1 ELSE 0 END), 0),
 		COALESCE(SUM(CASE WHEN status IN ('open','acknowledged') AND severity = 'high' THEN 1 ELSE 0 END), 0),
-		COALESCE(SUM(CASE WHEN status = 'suppressed' THEN 1 ELSE 0 END), 0)
-		FROM security_findings`).Scan(&summary.Open, &summary.Critical, &summary.High, &summary.Suppressed)
+		COALESCE(SUM(CASE WHEN status = 'suppressed' THEN 1 ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN container_id GLOB 'collector:*' AND status IN ('open','acknowledged') THEN 1 ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN container_id GLOB 'collector:*' AND status IN ('open','acknowledged') AND severity = 'critical' THEN 1 ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN container_id GLOB 'collector:*' AND status IN ('open','acknowledged') AND severity = 'high' THEN 1 ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN container_id GLOB 'collector:*' AND status = 'suppressed' THEN 1 ELSE 0 END), 0)
+		FROM security_findings`).Scan(&summary.Open, &summary.Critical, &summary.High, &summary.Suppressed,
+		&summary.CollectorOpen, &summary.CollectorCritical, &summary.CollectorHigh, &summary.CollectorSuppressed)
 	if err != nil {
 		return model.SecuritySummary{}, fmt.Errorf("summarizing security findings: %w", err)
 	}

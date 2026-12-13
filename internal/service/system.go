@@ -31,12 +31,13 @@ type DaemonQuerier interface {
 
 // SystemConfig wires the System service.
 type SystemConfig struct {
-	Docker    DaemonQuerier
-	Version   string
-	DBPath    string
-	HostRoot  string
-	StartedAt time.Time
-	Logger    *slog.Logger
+	DisableDockerPolling bool
+	Docker               DaemonQuerier
+	Version              string
+	DBPath               string
+	HostRoot             string
+	StartedAt            time.Time
+	Logger               *slog.Logger
 }
 
 // cpuSample is one /proc/stat aggregate line, reduced to the two
@@ -49,12 +50,13 @@ type cpuSample struct {
 // System serves host and daemon introspection: image inventory,
 // dangling prune, and the system snapshot.
 type System struct {
-	docker    DaemonQuerier
-	version   string
-	dbPath    string
-	hostRoot  string
-	startedAt time.Time
-	logger    *slog.Logger
+	disableDockerPolling bool
+	docker               DaemonQuerier
+	version              string
+	dbPath               string
+	hostRoot             string
+	startedAt            time.Time
+	logger               *slog.Logger
 
 	cpuMu   sync.Mutex
 	cpuLast *cpuSample
@@ -80,13 +82,14 @@ func NewSystem(cfg SystemConfig) *System {
 	}
 
 	system := &System{
-		docker:       cfg.Docker,
-		version:      cfg.Version,
-		dbPath:       cfg.DBPath,
-		hostRoot:     hostRoot,
-		startedAt:    cfg.StartedAt,
-		logger:       cfg.Logger,
-		imageRefresh: make(chan struct{}, 1),
+		disableDockerPolling: cfg.DisableDockerPolling,
+		docker:               cfg.Docker,
+		version:              cfg.Version,
+		dbPath:               cfg.DBPath,
+		hostRoot:             hostRoot,
+		startedAt:            cfg.StartedAt,
+		logger:               cfg.Logger,
+		imageRefresh:         make(chan struct{}, 1),
 	}
 	system.snapshot = system.hostSnapshot()
 	system.snapshot.Freshness.Stale = true
@@ -149,6 +152,10 @@ func (s *System) collectImages(ctx context.Context) ([]model.ImageView, error) {
 
 // PruneImages removes dangling images only and reports the result.
 func (s *System) PruneImages(ctx context.Context) (model.ImagePruneView, error) {
+	if s.disableDockerPolling {
+		return model.ImagePruneView{}, fmt.Errorf("%w: Docker image management is disabled", ErrInvalidInput)
+	}
+
 	report, err := s.docker.PruneImages(ctx)
 	if err != nil {
 		return model.ImagePruneView{}, err
@@ -177,6 +184,10 @@ func (s *System) PruneImages(ctx context.Context) (model.ImagePruneView, error) 
 func (s *System) Snapshot(ctx context.Context) (model.SystemSnapshot, error) {
 	snapshot := s.hostSnapshot()
 
+	if s.disableDockerPolling {
+		return snapshot, nil
+	}
+
 	info, err := s.docker.DaemonInfo(ctx)
 	if err != nil {
 		s.logger.Warn("daemon info failed; snapshot degrades", "error", err)
@@ -200,6 +211,10 @@ func (s *System) CachedSnapshot() model.SystemSnapshot {
 		snapshot.Freshness.Stale = true
 	}
 
+	if at := snapshot.HostFreshness.ObservedAt; at != nil && maxAge > 0 && time.Since(*at) > maxAge {
+		snapshot.HostFreshness.Stale = true
+	}
+
 	return snapshot
 }
 
@@ -218,7 +233,9 @@ func (s *System) Run(ctx context.Context, interval time.Duration) {
 
 	var storageLoop sync.WaitGroup
 
-	storageLoop.Go(func() { s.runStorageRefresh(ctx, interval) })
+	if !s.disableDockerPolling {
+		storageLoop.Go(func() { s.runStorageRefresh(ctx, interval) })
+	}
 	defer storageLoop.Wait()
 
 	ticker := time.NewTicker(interval)
@@ -238,6 +255,16 @@ func (s *System) Run(ctx context.Context, interval time.Duration) {
 func (s *System) Refresh(ctx context.Context) error {
 	started := time.Now()
 	snapshot := s.hostSnapshot()
+
+	if s.disableDockerPolling {
+		snapshot.Freshness = snapshot.HostFreshness
+
+		s.snapshotMu.Lock()
+		s.snapshot = snapshot
+		s.snapshotMu.Unlock()
+
+		return nil
+	}
 
 	callCtx, cancel := context.WithTimeout(ctx, systemHeartbeatTimeout)
 	defer cancel()
@@ -285,17 +312,20 @@ func (s *System) hostSnapshot() model.SystemSnapshot {
 	memUsed, memTotal := hostMem()
 	diskUsed, diskTotal := hostDisk(s.hostRoot)
 
+	now := time.Now().UTC()
 	snapshot := model.SystemSnapshot{
-		Hostname:       hostname,
-		OS:             runtime.GOOS,
-		Arch:           runtime.GOARCH,
-		UptimeSecs:     hostUptimeSecs(),
-		Load1:          hostLoad1(),
-		CPUPercent:     s.hostCPUPercent(),
-		MemUsedBytes:   memUsed,
-		MemTotalBytes:  memTotal,
-		DiskUsedBytes:  diskUsed,
-		DiskTotalBytes: diskTotal,
+		DockerPollingDisabled: s.disableDockerPolling,
+		HostFreshness:         model.CollectionFreshness{ObservedAt: &now, Complete: hostname != "" && memTotal != nil && diskTotal != nil},
+		Hostname:              hostname,
+		OS:                    runtime.GOOS,
+		Arch:                  runtime.GOARCH,
+		UptimeSecs:            hostUptimeSecs(),
+		Load1:                 hostLoad1(),
+		CPUPercent:            s.hostCPUPercent(),
+		MemUsedBytes:          memUsed,
+		MemTotalBytes:         memTotal,
+		DiskUsedBytes:         diskUsed,
+		DiskTotalBytes:        diskTotal,
 		Self: model.SelfSnapshot{
 			Version:       s.version,
 			UptimeSecs:    int64(time.Since(s.startedAt).Seconds()),
@@ -587,4 +617,9 @@ func diskUsage(blocks, bavail, bsize uint64) (int64, int64) {
 	}
 
 	return saturate(multiply(blocks-bavail, bsize)), saturate(multiply(blocks, bsize))
+}
+
+// DockerPollingDisabled reports the explicit operator preference.
+func (s *System) DockerPollingDisabled() bool {
+	return s.disableDockerPolling
 }

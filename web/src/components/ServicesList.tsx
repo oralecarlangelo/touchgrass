@@ -1,3 +1,4 @@
+import { runtimeLabel } from '@/lib/runtime.ts';
 import { useMemo, useState } from 'react';
 
 import { Badge } from '@/components/ui/badge';
@@ -22,7 +23,8 @@ import {
 } from '@/components/ui/table';
 import DeleteServiceDialog from './DeleteServiceDialog.tsx';
 import ServiceConfigDialog from './ServiceConfigDialog.tsx';
-import type { ServiceView } from '@/lib/api.ts';
+import { usePanelRead } from '@/lib/use-panel-read.ts';
+import { fetchSystem, type ServiceView } from '@/lib/api.ts';
 
 const pageSize = 10;
 
@@ -30,15 +32,22 @@ const healthOptions = ['all', 'healthy', 'unhealthy', 'unknown'] as const;
 
 export default function ServicesList({
   services,
+  canHost,
+  refresh,
+  onUnauthorized,
   onSelect,
   onDeleted,
   isAdmin,
 }: {
+  canHost: boolean;
+  refresh: number;
+  onUnauthorized: () => void;
   services: ServiceView[] | null;
   onSelect: (id: string) => void;
   onDeleted: (id: string) => void;
   isAdmin: boolean;
 }) {
+  const hosts = usePanelRead('hosts', canHost ? fetchSystem : null, refresh, onUnauthorized);
   const [query, setQuery] = useState('');
   const [health, setHealth] = useState<(typeof healthOptions)[number]>('all');
   const [page, setPage] = useState(0);
@@ -107,8 +116,8 @@ export default function ServicesList({
               <TableRow>
                 <TableHead>Name</TableHead>
                 <TableHead>Health</TableHead>
-                <TableHead>Strategy</TableHead>
-                <TableHead>Live</TableHead>
+                <TableHead>Runtime</TableHead>
+                <TableHead>Live / release</TableHead>
                 <TableHead className="text-right">Action</TableHead>
               </TableRow>
             </TableHeader>
@@ -129,8 +138,13 @@ export default function ServicesList({
                       {service.health}
                     </Badge>
                   </TableCell>
-                  <TableCell>{service.strategy}</TableCell>
-                  <TableCell>{service.live_color === '' ? '—' : service.live_color}</TableCell>
+                  <TableCell>{runtimeLabel(service)}{service.containers.length > 0 && <div className="text-xs text-muted-foreground">{service.containers.length} containers</div>}</TableCell>
+                  <TableCell>
+                    {service.live_color || (hosts.data?.machines?.some(machine => machine.service_id === service.id || Boolean(machine.services?.[service.id])) ? null : '—')}
+                    {canHost && hosts.data?.machines?.filter(machine => machine.service_id === service.id || Boolean(machine.services?.[service.id])).map(machine => (
+                      <div key={machine.name}>{machine.name} · {machine.release || 'unknown release'} · {hosts.error ? 'stale' : machine.state}</div>
+                    ))}
+                  </TableCell>
                   <TableCell className="text-right">
                     <div className="flex justify-end gap-2">
                       <Button variant="outline" size="sm" onClick={() => onSelect(service.id)}>

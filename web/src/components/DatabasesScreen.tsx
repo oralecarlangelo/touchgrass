@@ -452,6 +452,8 @@ export default function DatabasesScreen({
       )}
       {snapshot !== null && (
         <>
+          {snapshot.docker_polling_disabled && <p className="text-sm">Docker discovery is off. Configured databases and the local store are shown separately. See Performance for direct metrics.</p>}
+          {!snapshot.docker_polling_disabled && (
           <div className="rounded-md border p-3">
             <HeartbeatStatus
               label="Database discovery heartbeat"
@@ -466,6 +468,7 @@ export default function DatabasesScreen({
               ) : null}
             />
           </div>
+          )}
           <div className="grid gap-4 sm:grid-cols-2">
             {databases.filter((db) => db.configured || db.id.startsWith('docker:')).map((database) => (
               <DatabaseCard key={database.id} database={database} action={

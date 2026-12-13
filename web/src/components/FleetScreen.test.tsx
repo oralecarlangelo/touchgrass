@@ -48,3 +48,30 @@ it('shows a missing metric sample time and marks retained CPU samples stale when
   expect(cpuRow?.textContent).toContain('Stale');
   expect(cpuRow?.querySelector('time')?.dateTime).toBe(heartbeatAt);
 });
+
+it('can show VM and Kubernetes reports without Docker or a CPU recommendation', async () => {
+  const at = new Date().toISOString();
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+    if (new URL(input, 'http://localhost').pathname !== '/api/system') return new Response(null, { status: 503 });
+    return Response.json({
+      hostname: 'collector', os: 'linux', arch: 'amd64', uptime_secs: 5, load_1: null,
+      cpu_percent: 0, mem_used_bytes: 100, mem_total_bytes: 200, disk_used_bytes: 100, disk_total_bytes: 300,
+      self: { version: 'test', uptime_secs: 5, database_bytes: 4096 },
+      docker_polling_disabled: true, host_freshness: { observed_at: at, complete: true, stale: false },
+      machines: [{ name: 'east', role: 'Worker', state: 'active', cpu_percent: 0, memory_percent: 23.5 }],
+      cluster: { cluster: 'pilot', namespace: 'preview', at, stale: false, deployments: [{
+        name: 'website', uid: 'sample', current: 2, desired: 2, ready: 1, updated: 1, available: 1,
+        scaling: { minimum: 1, maximum: 3, target: 60, limited: false },
+      }] },
+    });
+  }));
+  const noop = () => undefined;
+  render(<FleetScreen isAdmin={false} onUnauthorized={noop} onSelectContainer={noop} onSelectService={noop} />);
+  expect(await screen.findByText('1 ready / 2 desired')).toBeTruthy();
+  expect(screen.getByText(/CPU pending/)).toBeTruthy();
+  expect(screen.getByText('23.5%')).toBeTruthy();
+  expect(screen.queryByText('Docker inventory heartbeat')).toBeNull();
+  expect(screen.queryByText('Docker daemon')).toBeNull();
+  expect(screen.queryByText('Top container CPU')).toBeNull();
+});

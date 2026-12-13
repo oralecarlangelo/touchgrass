@@ -20,9 +20,10 @@ const (
 
 // DatabaseSnapshot contains the latest background observations.
 type DatabaseSnapshot struct {
-	Databases        []Database `json:"databases"`
-	InventoryStatus  string     `json:"inventory_status"`
-	DockerObservedAt *time.Time `json:"docker_observed_at,omitempty"`
+	DockerPollingDisabled bool       `json:"docker_polling_disabled,omitempty"`
+	Databases             []Database `json:"databases"`
+	InventoryStatus       string     `json:"inventory_status"`
+	DockerObservedAt      *time.Time `json:"docker_observed_at,omitempty"`
 }
 
 // Database is one configured target, discovered container, or embedded database.

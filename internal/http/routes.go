@@ -91,6 +91,11 @@ func (s *Server) routes() []route {
 		{method: nethttp.MethodGet, pattern: "/api/events", kind: guardSession, capability: authz.SessionSelf, handler: s.handleEvents},
 
 		// Users and access.
+		{method: nethttp.MethodGet, pattern: "/api/developer-grants", kind: guardFleet, capability: authz.DeveloperManage, handler: s.developerAdmin("")},
+		{method: nethttp.MethodPost, pattern: "/api/developer-grants", kind: guardFleet, capability: authz.DeveloperManage, handler: s.developerAdmin("create")},
+		{method: nethttp.MethodPost, pattern: "/api/developer-grants/{id}/rotate", kind: guardFleet, capability: authz.DeveloperManage, handler: s.developerAdmin("rotate")},
+		{method: nethttp.MethodPost, pattern: "/api/developer-grants/{id}/revoke", kind: guardFleet, capability: authz.DeveloperManage, handler: s.developerAdmin("revoke")},
+		{method: nethttp.MethodPost, pattern: "/api/developer-grants/changes/{id}/review", kind: guardFleet, capability: authz.DeveloperManage, handler: s.developerAdmin("review")},
 		{method: nethttp.MethodGet, pattern: "/api/users", kind: guardFleet, capability: authz.UsersManage, handler: s.handleUsers},
 		{method: nethttp.MethodPost, pattern: "/api/users", kind: guardFleet, capability: authz.UsersManage, handler: s.handleCreateUser},
 		{method: nethttp.MethodPost, pattern: "/api/users/{id}/password", kind: guardFleet, capability: authz.UsersManage, handler: s.handleUserPassword},

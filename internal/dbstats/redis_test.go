@@ -94,3 +94,23 @@ func TestRedisUnknownCommandsAreBoundedAndDoNotExposeNames(t *testing.T) {
 		t.Fatal("raw command name was retained")
 	}
 }
+
+func TestDirectClients(t *testing.T) {
+	t.Parallel()
+
+	runner := &stubRunner{}
+
+	pg := NewPostgres(PostgresConfig{Runner: runner, Address: "db.internal:5433", User: "observer", Database: "catalog"})
+	if pg.command != "psql" || strings.Join(pg.args[:5], " ") != "-w -h db.internal -p 5433" {
+		t.Fatalf("unexpected postgres arguments %v", pg.args)
+	}
+
+	redis := NewRedis(RedisConfig{Runner: runner, Address: "[::1]:6379", TLS: true})
+	if _, err := redis.run(t.Context(), "INFO", "stats"); err != nil {
+		t.Fatal(err)
+	}
+
+	if runner.calls[0].name != "redis-cli" || strings.Join(runner.calls[0].args, " ") != "--raw -h ::1 -p 6379 --tls INFO stats" {
+		t.Fatal(runner.calls)
+	}
+}

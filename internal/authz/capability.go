@@ -114,6 +114,8 @@ const (
 	// ServicesManage covers creating and deleting a service, and the
 	// onboarding suggestion that probes a container.
 	ServicesManage Capability = "services.manage"
+	// DeveloperManage controls developer grants and external reviews.
+	DeveloperManage Capability = "developer.manage"
 	// UsersManage covers all user and access management.
 	UsersManage Capability = "users.manage"
 	// UpdatesManage covers the console's own release and update job.
@@ -154,6 +156,7 @@ var scopes = []struct {
 	{capability: DatabasesBackup, scope: ScopeFleet},
 	{capability: DatabasesRestore, scope: ScopeFleet},
 	{capability: ServicesManage, scope: ScopeFleet},
+	{capability: DeveloperManage, scope: ScopeFleet},
 	{capability: UsersManage, scope: ScopeFleet},
 	{capability: UpdatesManage, scope: ScopeFleet},
 }

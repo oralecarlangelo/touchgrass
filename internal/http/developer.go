@@ -84,6 +84,11 @@ func (s *Server) startTools(ctx context.Context) (func(), error) {
 func (s *Server) tool(w nethttp.ResponseWriter, r *nethttp.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 
+	if r.URL.Path == "/installation" && r.Method == nethttp.MethodGet {
+		s.installation(w, r)
+		return
+	}
+
 	name, match := strings.CutPrefix(r.URL.Path, "/tools/")
 	if !match || r.Method != nethttp.MethodPost || strings.Contains(name, "/") {
 		nethttp.NotFound(w, r)
@@ -122,4 +127,19 @@ func (s *Server) tool(w nethttp.ResponseWriter, r *nethttp.Request) {
 	if _, err = w.Write(data); err != nil {
 		s.logger.Warn("developer response interrupted")
 	}
+}
+
+func (s *Server) installation(w nethttp.ResponseWriter, r *nethttp.Request) {
+	if r.Header.Get("Origin") != "" || r.Header.Get("Cookie") != "" || r.Header.Get("Authorization") != "" || r.URL.RawQuery != "" {
+		nethttp.NotFound(w, r)
+		return
+	}
+
+	id, err := s.developer.Installation(r.Context())
+	if err != nil {
+		nethttp.Error(w, "installation unavailable", nethttp.StatusServiceUnavailable)
+		return
+	}
+
+	writeJSON(w, s.logger, nethttp.StatusOK, map[string]string{"installation": id})
 }

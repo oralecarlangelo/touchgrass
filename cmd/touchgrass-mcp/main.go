@@ -3,7 +3,6 @@ package main
 
 import (
 	"context"
-	"flag"
 	"fmt"
 	"os"
 
@@ -11,16 +10,8 @@ import (
 )
 
 func main() {
-	check := flag.Bool("check", false, "Check the private tunnel and grant")
-
-	flag.Parse()
-
-	if err := mcp.Run(context.Background(), *check); err != nil {
+	if err := mcp.Execute(context.Background(), os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
-	}
-
-	if *check {
-		fmt.Fprintln(os.Stderr, "Touchgrass connected")
 	}
 }

@@ -18,9 +18,17 @@ builds:
     ldflags:
       - -s -w -X main.version={{ .Version }} -X main.commit={{ .Commit }}
 
+  - id: touchgrass-mcp
+    main: ./cmd/touchgrass-mcp
+    binary: touchgrass-mcp
+    env: [CGO_ENABLED=0]
+    goos: [linux, darwin]
+    goarch: [amd64, arm64]
+    ldflags: ["-s -w"]
+
 archives:
   - id: touchgrass
-    builds: [touchgrass]
+    ids: [touchgrass, touchgrass-mcp]
     name_template: >-
       {{ .ProjectName }}_
       {{- .Version }}_

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oralecarlangelo/touchgrass/internal/model"
 	"github.com/oralecarlangelo/touchgrass/internal/store"
 )
 
@@ -84,6 +85,10 @@ func (d *Developer) dispatch(ctx context.Context, c *toolCall) (any, error) {
 	in, g := c.input, c.grant
 
 	tool := c.event.Action
+	if tool == "identity" {
+		return model.DeveloperIdentity{ID: g.ID, Label: g.Label, Environment: g.Environment, Services: g.Services, Expires: g.Expires, Logs: g.Logs, Metadata: g.Metadata, Propose: g.Propose}, nil
+	}
+
 	if tool == "list_services" {
 		return d.listGranted(ctx, c)
 	}

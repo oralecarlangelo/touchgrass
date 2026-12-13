@@ -2109,6 +2109,7 @@ export function objectAction<T>(body: { action: string; bucket: string; key: str
 }
 
 export interface DeveloperOverview {
+  installation?: string;
   disabled?: boolean;
   grants: Array<{ID:string; Label:string; Subject:string; Issuer:string; Services:string[]; Environment:string; Logs:boolean; Metadata:boolean; Propose:boolean; Expires:number; LastUsed:number; Revoked:number}>;
   services: Record<string,{Environment:string; Owner:string; Revision:string; ObservedAt:number; Entries:Record<string,unknown>|null}>;
@@ -2119,5 +2120,5 @@ export function developerOverview(signal:AbortSignal) {
   return request<DeveloperOverview>('/api/developer-grants',{signal, cache:'no-store'});
 }
 export function developerCommand(path:string,body:unknown) {
-  return request<{Token?:string; disabled?:boolean}|null>('/api/developer-grants'+path,jsonBody(body));
+  return request<{Token?:string; Grant?:{ID:string}; disabled?:boolean}|null>('/api/developer-grants'+path,jsonBody(body));
 }

@@ -228,3 +228,37 @@ func disposableWorker(t *testing.T, enabled bool) bool {
 
 	return string(result) == "enabled\n"
 }
+
+func TestPrivateProfileIdentity(t *testing.T) {
+	t.Parallel()
+	f := newDeveloperFixture(t)
+	getID := func() string {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/installation", nil)
+		w := httptest.NewRecorder()
+		f.server.tool(w, r)
+
+		var out struct{ Installation string }
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &out) != nil || out.Installation == "" {
+			t.Fatalf("installation status %d", w.Code)
+		}
+
+		return out.Installation
+	}
+	id := getID()
+	f.server.developer = service.NewDeveloper(f.db, f.path)
+
+	if getID() != id {
+		t.Fatal("installation changed on restart")
+	}
+
+	data := f.request(t, "identity", "{}", 200)
+	if !strings.Contains(data, f.id) || strings.Contains(data, f.token) || strings.Contains(data, "Issuer") || strings.Contains(data, "Subject") {
+		t.Fatal("unexpected identity projection")
+	}
+
+	if err := store.NewDeveloperStore(f.db).Revoke(t.Context(), f.id); err != nil {
+		t.Fatal(err)
+	}
+
+	f.request(t, "identity", "{}", 403)
+}

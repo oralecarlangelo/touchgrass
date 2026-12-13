@@ -1,5 +1,5 @@
 # Users, roles & access
-> **Last updated:** 2026-12-13 (developer access and private MCP). **Status:** Current.
+> **Last updated:** 2026-12-13 (named MCP profiles and legacy pairing). **Status:** Current.
 
 Every account has a **role** and a **scope**. The role decides what the
 user may do. The scope decides on which services.
@@ -262,7 +262,48 @@ Publish only approved names and categories. Never include a value or raw environ
 
 Select one service, then **New grant**. Enter a purpose and existing username, choose explicit services in that environment, permissions and lifetime (default seven days, maximum 30). The user and issuer must remain authorized. Granting proposals requires environment metadata and staging rights. Save the displayed credential once. Rotate to invalidate it immediately without extending expiry. Revoke to terminate access. History shows the last 100 actions from a 30-day window.
 
-### Local client
+### Named profiles for multiple systems
+
+Upgrade the server and bridge first. Build the bridge with `go build -o ~/.local/bin/touchgrass-mcp ./cmd/touchgrass-mcp` and put that directory on PATH. The legacy client below still works. Use one distinct profile and grant per system and environment, including when the systems share a collector. Profiles separate routing under one trusted OS account. Use separate OS accounts for mutually untrusted clients.
+
+1. In **API keys → Developer access → Grants**, issue an expiring grant for the smallest service set needed. Keep the one-time credential private. Note the full grant ID. For an existing grant use the credential you already hold.
+2. In **Connect MCP**, choose the grant by its full ID and enter a short local name such as `example-dev`. Use 1–32 lowercase letters, digits or internal hyphens. The console generates setup commands and a credential-free project entry.
+3. Initialize the private directory. Forward its socket through your approved SSH target with a verified host key. Replace HOST below. Keep this terminal open.
+
+```sh
+touchgrass-mcp --profile example-dev --init
+ssh -N -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes \
+  -L "$HOME/.config/touchgrass/profiles/example-dev/tools.sock:127.0.0.1:8100" HOST
+```
+
+4. In a second terminal, replace INSTALLATION_ID and GRANT_ID with the identifiers from your trusted console. Enter the credential only at the hidden prompt. For automation redirect a private grant file to standard input. Never supply it as an argument.
+
+```sh
+touchgrass-mcp --profile example-dev --pair INSTALLATION_ID GRANT_ID
+touchgrass-mcp --profile example-dev --check
+touchgrass-mcp --list-profiles
+```
+
+5. Verify the label, environment, services, rights and UTC expiry. Copy the project configuration into the trusted project's `.codex/config.toml` and remove any duplicate legacy entry for that system. A logs-only example follows.
+
+```toml
+[mcp_servers.touchgrass_example_dev]
+command = "touchgrass-mcp"
+args = ["--profile", "example-dev"]
+enabled_tools = ["list_services", "search_logs", "summarize_logs", "get_trace"]
+```
+
+Start a fresh session. Ask it to list the connected services first. In a session with several servers name the server and environment explicitly before reading logs. Named service rows add verified profile, installation, grant ID, label and UTC expiry. Offline listings read local metadata only and cannot confirm revocation. Each named operation uses two authenticated calls (identity and operation), allowing up to 30 operations per minute under the shared 60-call grant limit. Pairing uses one.
+
+**Recovery and replacement**
+
+- The installation ID detects accidental misrouting. SSH authenticates the host. The bridge checks the ID before sending credentials and refuses a new connection mid-operation. Stop on a mismatch and verify host, port, profile and grant against the console. Never accept a replacement ID from an unexpected listener.
+- Keep the profile directories at 0700 and their files at 0600. A profile contains tools.sock, profile.json and a grant under the selected grant ID directory. The bridge publishes metadata atomically after validation. Retry an interrupted pairing with the same identifiers. If a socket path is too long, use a shorter name. Reconnect a stopped tunnel after confirming any leftover socket has no listener.
+- Pair a replacement before expiry, restart the session, check access, then revoke the previous grant. Rotation invalidates the old grant immediately and preserves expiry. Re-pair with the new ID. Revocation is enforced on the server. A changed profile stops existing clients until restarted. An installation change requires a new profile.
+- A restore of the same installation preserves its SQLite identity. For an independent clone, isolate it before startup. With the collector stopped, back up the database and use a transaction to run `UPDATE developer_installation SET installation=lower(hex(randomblob(16))) WHERE singleton=1` and `UPDATE developer_grants SET revoked=unixepoch() WHERE revoked=0` on the clone only. Verify the new ID and replace copied operator credentials before connecting it. A fresh database is simpler.
+- To roll back, stop the named tunnel and restore only the previously verified legacy entry and tunnel for that system. Named profiles never search for a fallback key.
+
+### Legacy single-system client
 
 Build with `go build -o ~/.local/bin/touchgrass-mcp ./cmd/touchgrass-mcp` and add that directory to PATH. Create ~/.config/touchgrass with mode 0700. Save the one-time token to a regular file named grant there with mode 0600 using a private editor. Use a separate account directory per operator. Never place credentials in client configuration, command arguments or chat.
 

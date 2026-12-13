@@ -33,6 +33,8 @@ type Manifest struct {
 	Environment string
 	Owner       string
 	Events      []string
+	Routes      []string
+	ErrorCodes  []string
 	Revision    string
 	ObservedAt  int64
 	Entries     map[string]Requirement
@@ -66,6 +68,7 @@ type credential struct {
 
 var (
 	errDeveloper = errors.New("developer access denied")
+	safeRoute    = regexp.MustCompile("^(unmatched|/[a-zA-Z0-9_:/.-]{0,191})$")
 	safeID       = regexp.MustCompile("^[a-zA-Z0-9_.-]{1,80}$")
 	envName      = regexp.MustCompile("^[A-Z][A-Z0-9_]{0,79}$")
 )
@@ -106,6 +109,18 @@ func (d *Developer) manifests() (map[string]Manifest, error) {
 
 		for _, event := range v.Events {
 			if !safeID.MatchString(event) {
+				return nil, errDeveloper
+			}
+		}
+
+		for _, route := range v.Routes {
+			if !safeRoute.MatchString(route) {
+				return nil, errDeveloper
+			}
+		}
+
+		for _, code := range v.ErrorCodes {
+			if !safeID.MatchString(code) {
 				return nil, errDeveloper
 			}
 		}

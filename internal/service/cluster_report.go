@@ -84,6 +84,11 @@ func (r ClusterReport) valid(now time.Time) bool {
 	if r.Paused && len(r.Deployments) > 0 {
 		return false
 	}
+
+	return r.validDeployments(now)
+}
+
+func (r ClusterReport) validDeployments(now time.Time) bool {
 	seen := map[string]bool{}
 	for _, d := range r.Deployments {
 		if !machineName.MatchString(d.Name) || !machineName.MatchString(d.UID) || seen[d.UID] {

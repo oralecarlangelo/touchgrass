@@ -32,11 +32,11 @@ func TestMachineReports(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
 	rows := m.Snapshot(now)
-	if rows[0].Name != "east" || rows[0].Console != "" || rows[0].State != "active" || rows[1].State != "unknown" {
+	if rows[0].Name != "east" || rows[0].Console != "" || rows[0].State != machineActive || rows[1].State != machineUnknown {
 		t.Fatalf("unexpected snapshot: %+v", rows)
 	}
 
-	if m.Snapshot(now.Add(2 * time.Minute))[0].State != "stale" {
+	if m.Snapshot(now.Add(2 * time.Minute))[0].State != machineStale {
 		t.Fatal("old report remained active")
 	}
 
@@ -67,13 +67,13 @@ func TestMachineServiceHealth(t *testing.T) {
 		state, probe, id, target, want string
 		age                            time.Duration
 	}{
-		{"active", okProbe, owner, target, "healthy", 0},
-		{"active", "failed", owner, target, bad, 0},
+		{machineActive, okProbe, owner, target, "healthy", 0},
+		{machineActive, checkFailed, owner, target, bad, 0},
 		{"inactive", okProbe, owner, target, bad, 0},
-		{"active", "", owner, target, "unknown", 0},
-		{"active", "", owner, "machine://east/state", "healthy", 0},
-		{"active", okProbe, "inventory-foreign", target, "unknown", 0},
-		{"active", okProbe, owner, target, "unknown", 91 * time.Second},
+		{machineActive, "", owner, target, machineUnknown, 0},
+		{machineActive, "", owner, "machine://east/state", "healthy", 0},
+		{machineActive, okProbe, "inventory-foreign", target, machineUnknown, 0},
+		{machineActive, okProbe, owner, target, machineUnknown, 91 * time.Second},
 	} {
 		data := `{"at":"2026-01-01T00:00:00Z","state":"` + tc.state + `","probe":"` + tc.probe + `"}`
 		if err := os.WriteFile(filepath.Join(dir, "east.json"), []byte(data), 0o600); err != nil {
@@ -102,7 +102,7 @@ func TestIndependentMachineChecks(t *testing.T) {
 		id, name, want string
 		age            time.Duration
 	}{
-		{testOnboardProject, "site", "healthy", 0}, {"admin", "office", "unhealthy", 0}, {testOnboardProject, "office", "unknown", 0}, {testOnboardProject, "site", "unknown", 91 * time.Second},
+		{testOnboardProject, "site", "healthy", 0}, {"admin", "office", "unhealthy", 0}, {testOnboardProject, "office", machineUnknown, 0}, {testOnboardProject, "site", machineUnknown, 91 * time.Second},
 	} {
 		got, _ := m.health(tc.id, "machine://west/checks/"+tc.name, now.Add(tc.age))
 		if string(got) != tc.want {

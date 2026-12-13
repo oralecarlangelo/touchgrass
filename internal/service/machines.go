@@ -78,28 +78,36 @@ func OpenMachines(path, directory string) (*Machines, error) {
 		return nil, fmt.Errorf("parsing machine inventory: %w", err)
 	}
 
+	if err := m.validateInventory(); err != nil {
+		return nil, err
+	}
+
+	return m, nil
+}
+
+func (m *Machines) validateInventory() error {
 	seen := map[string]bool{}
 	for _, host := range m.hosts {
 		if !machineName.MatchString(host.Name) || seen[host.Name] {
-			return nil, fmt.Errorf("%w: invalid or duplicate machine", ErrInvalidInput)
+			return fmt.Errorf("%w: invalid or duplicate machine", ErrInvalidInput)
 		}
 
 		seen[host.Name] = true
 		for id, check := range host.Services {
 			if !serviceIDPattern.MatchString(id) || !machineName.MatchString(check) || host.ServiceID == id {
-				return nil, fmt.Errorf("%w: invalid machine service mapping", ErrInvalidInput)
+				return fmt.Errorf("%w: invalid machine service mapping", ErrInvalidInput)
 			}
 		}
 
 		if host.Console != "" {
 			u, err := url.Parse(host.Console)
 			if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
-				return nil, fmt.Errorf("%w: invalid machine console", ErrInvalidInput)
+				return fmt.Errorf("%w: invalid machine console", ErrInvalidInput)
 			}
 		}
 	}
 
-	return m, nil
+	return nil
 }
 
 // Snapshot never treats a missed report as evidence of a powered-off VM.
@@ -122,7 +130,7 @@ func (m *Machines) Snapshot(now time.Time) []MachineStatus {
 }
 
 func (m *Machines) status(host Machine, now time.Time) MachineStatus {
-	row := MachineStatus{Machine: host, State: "unknown"}
+	row := MachineStatus{Machine: host, State: machineUnknown}
 	if m.directory == "" {
 		return row
 	}
@@ -145,7 +153,7 @@ func (m *Machines) status(host Machine, now time.Time) MachineStatus {
 
 	row.ObservedAt = &report.At
 	if now.Sub(report.At) > 90*time.Second {
-		row.State = "stale"
+		row.State = machineStale
 
 		return row
 	}
@@ -191,6 +199,7 @@ func (m *Machines) health(id, target string, now time.Time) (model.Health, *mode
 			row := m.status(host, now)
 			return row.componentHealth(name, detail)
 		}
+
 		if host.ServiceID == id && (target == prefix+"/ready" || target == prefix+"/state") {
 			return m.status(host, now).health(target == prefix+"/state", detail)
 		}
@@ -233,7 +242,7 @@ func (row MachineStatus) health(stateOnly bool, detail *model.HealthProbeView) (
 	}
 
 	switch {
-	case row.State == "stale" || row.State == "unknown":
+	case row.State == machineStale || row.State == machineUnknown:
 		return model.HealthUnknown, detail
 	case row.State != machineActive:
 		detail.Failure = "service_inactive"
@@ -253,11 +262,13 @@ func (row MachineStatus) health(stateOnly bool, detail *model.HealthProbeView) (
 }
 
 const (
-	checkFailed   = "failed"
-	checkRedis    = "redis"
-	checkPostgres = "postgres"
-	machineActive = "active"
-	checkReady    = "ready"
+	checkFailed    = "failed"
+	checkRedis     = "redis"
+	checkPostgres  = "postgres"
+	machineUnknown = "unknown"
+	machineStale   = "stale"
+	machineActive  = "active"
+	checkReady     = "ready"
 )
 
 // ComponentCheck distinguishes reachability, protocol checks and process state.
@@ -286,7 +297,7 @@ func validChecks(checks []ComponentCheck) []ComponentCheck {
 		}
 
 		switch c.State {
-		case checkReady, checkFailed, "unknown":
+		case checkReady, checkFailed, machineUnknown:
 		default:
 			return nil
 		}
@@ -311,7 +322,7 @@ func (m *Machines) sample(now time.Time) {
 
 	for _, host := range m.hosts {
 		row := m.status(host, now)
-		if row.ObservedAt == nil || row.State == "stale" {
+		if row.ObservedAt == nil || row.State == machineStale {
 			continue
 		}
 

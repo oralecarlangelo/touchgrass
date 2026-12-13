@@ -2120,5 +2120,5 @@ export function developerOverview(signal:AbortSignal) {
   return request<DeveloperOverview>('/api/developer-grants',{signal, cache:'no-store'});
 }
 export function developerCommand(path:string,body:unknown) {
-  return request<{Token?:string; disabled?:boolean}|null>('/api/developer-grants'+path,jsonBody(body));
+  return request<{Token?:string; Grant?:{ID:string}; disabled?:boolean}|null>('/api/developer-grants'+path,jsonBody(body));
 }

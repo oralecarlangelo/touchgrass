@@ -29,6 +29,7 @@ export default function DeveloperAccess({
   const { data, error, retry, loading } = usePanelRead('developer', developerOverview, 0, onUnauthorized);
   const [tab, setTab] = useState(queue ? 'Requests' : 'Grants');
   const [token, setToken] = useState('');
+  const [issued, setIssued] = useState('');
   const [form, setForm] = useState(false);
   const [metadata, setMetadata] = useState(false);
   const [working, setWorking] = useState(false);
@@ -45,6 +46,7 @@ export default function DeveloperAccess({
       const result = await developerCommand(path, body);
       if (result?.disabled) throw new Error('Developer access is disabled.');
       setToken(result?.Token ?? '');
+      setIssued(result?.Grant?.ID ?? '');
       setForm(false);
       setMetadata(false);
       setDone('Saved.');
@@ -307,7 +309,7 @@ export default function DeveloperAccess({
               <Terminal className="size-4" />Local Codex connection
             </h3>
             {data.installation && (
-              <ProfileSetup key={selected} installation={data.installation}
+              <ProfileSetup key={selected + issued} issued={issued} installation={data.installation}
                 grants={grants.filter((g) => !g.Revoked && g.Expires > now)} />
             )}
             <details open={!data.installation}>
@@ -417,6 +419,7 @@ export default function DeveloperAccess({
                 history and source control.
               </DialogDescription>
             </DialogHeader>
+            {issued && <p className="break-all text-sm">Grant <code>{issued}</code></p>}
             <textarea
               aria-label="One-time credential"
               className={field}
@@ -432,12 +435,13 @@ export default function DeveloperAccess({
   );
 }
 
-function ProfileSetup({ installation, grants }: {
+function ProfileSetup({ installation, grants, issued }: {
+  issued: string;
   installation: string;
   grants: DeveloperOverview['grants'];
 }) {
   const [name, setName] = useState('');
-  const [id, setId] = useState('');
+  const [id, setId] = useState(issued);
   const [copied, setCopied] = useState('');
   const grant = grants.find((g) => g.ID === id);
   const valid = /^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/.test(name);

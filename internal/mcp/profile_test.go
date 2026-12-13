@@ -90,6 +90,7 @@ func TestProfileIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	assertRePair(t, a)
 	assertProfileFailures(t, a, b)
 }
 
@@ -215,4 +216,39 @@ func (f *fixture) reply(w http.ResponseWriter, r *http.Request) {
 	}
 
 	_ = json.NewEncoder(w).Encode(out)
+}
+
+func assertRePair(t *testing.T, f *fixture) {
+	t.Helper()
+	ctx := t.Context()
+
+	f.wider.Store(true)
+
+	if err := f.p.activate(ctx, f.installation, f.grant.ID, f.token); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := f.p.load(); err != nil || !f.p.pin.Identity.Metadata {
+		t.Fatal("explicit re-pairing did not persist scope")
+	}
+
+	f.wider.Store(false)
+	old := filepath.Join(f.p.dir, f.grant.ID)
+
+	f.grant.ID = rand.Text()
+	if err := os.Mkdir(filepath.Join(f.p.dir, f.grant.ID), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := f.p.activate(ctx, f.installation, f.grant.ID, f.token); err != nil {
+		t.Fatal("could not retry interrupted pairing", err)
+	}
+
+	if _, err := os.Lstat(old); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("retired credential left behind")
+	}
+
+	if err := f.p.load(); err != nil {
+		t.Fatal(err)
+	}
 }

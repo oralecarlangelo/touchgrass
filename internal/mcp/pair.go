@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 
 	"golang.org/x/term"
@@ -103,12 +104,6 @@ func (p profile) pair(ctx context.Context, installation, id string) error {
 		return errUsage
 	}
 
-	if _, err := os.Lstat(filepath.Join(p.dir, metadataFile)); !errors.Is(err, os.ErrNotExist) {
-		if p.load() != nil || p.pin.Installation != installation {
-			return errors.New("profile already bound or invalid, choose a new name")
-		}
-	}
-
 	token, err := readToken()
 	if err != nil {
 		return err
@@ -122,6 +117,22 @@ func fingerprint(token string) [32]byte {
 }
 
 func (p profile) activate(ctx context.Context, installation, id, token string) error {
+	lock, err := os.Open(p.dir)
+	if err != nil {
+		return errPin
+	}
+	defer func() { _ = lock.Close() }()
+
+	if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		return errors.New("pairing in progress")
+	}
+
+	if _, err = os.Lstat(filepath.Join(p.dir, metadataFile)); !errors.Is(err, os.ErrNotExist) {
+		if p.load() != nil || p.pin.Installation != installation {
+			return errors.New("profile already bound or invalid, choose a new name")
+		}
+	}
+
 	old := p.pin.Identity.ID
 	p.pin = binding{Installation: installation, Profile: p.name, Checksum: fingerprint(token)}
 
@@ -135,12 +146,12 @@ func (p profile) activate(ctx context.Context, installation, id, token string) e
 	}
 
 	p.pin.Identity = identity
-	if old != id {
-		if err = p.save(token); err != nil {
-			return err
-		}
-	} else if _, err = p.credential(); err != nil {
+	if err = p.save(token, old); err != nil {
 		return err
+	}
+
+	if old != "" && old != id {
+		p.retire(old)
 	}
 
 	p.report()
@@ -150,40 +161,64 @@ func (p profile) activate(ctx context.Context, installation, id, token string) e
 
 // Publish the selector only after the complete credential exists. Failed writes
 // leave the old grant selected. Never replace a different profile's files.
-func (p profile) save(token string) error {
-	dir := filepath.Join(p.dir, p.pin.Identity.ID)
-	if err := os.Mkdir(dir, 0o700); err != nil {
-		return errors.New("grant directory exists or unavailable, check interrupted pairing")
+func (p profile) save(token, old string) error {
+	if old == p.pin.Identity.ID {
+		if _, err := p.credential(); err != nil {
+			return err
+		}
+
+		return p.publish()
 	}
 
-	grant := filepath.Join(dir, "grant")
-	if err := os.WriteFile(grant, []byte(token), 0o600); err != nil {
+	dir := filepath.Join(p.dir, p.pin.Identity.ID)
+	if err := privateDir(dir, true); err != nil {
+		return err
+	}
+
+	if err := writePrivate(dir, "grant", []byte(token)); err != nil {
 		return err
 	}
 
 	if err := p.publish(); err != nil {
-		_ = os.Remove(grant)
-		_ = os.Remove(dir)
-
+		p.retire(p.pin.Identity.ID)
 		return err
 	}
 
 	return nil
 }
 
+func (p profile) retire(id string) {
+	dir := filepath.Join(p.dir, id)
+	if privateDir(dir, false) != nil || os.Remove(filepath.Join(dir, "grant")) != nil {
+		fmt.Fprintln(os.Stderr, "Check inactive profile credential for manual removal:", id)
+		return
+	}
+
+	_ = os.Remove(dir)
+}
+
 func (p profile) publish() error {
-	f, err := os.CreateTemp(p.dir, ".pending-")
+	data, err := json.Marshal(p.pin)
+	if err != nil {
+		return err
+	}
+
+	return writePrivate(p.dir, metadataFile, data)
+}
+
+func writePrivate(dir, name string, data []byte) error {
+	f, err := os.CreateTemp(dir, ".pending-")
 	if err != nil {
 		return err
 	}
 	defer func() { _ = os.Remove(f.Name()) }()
 
-	err = json.NewEncoder(f).Encode(p.pin)
+	_, err = f.Write(data)
 	if closeErr := f.Close(); err != nil || closeErr != nil {
 		return errors.New("cannot save pairing")
 	}
 
-	return os.Rename(f.Name(), filepath.Join(p.dir, metadataFile))
+	return os.Rename(f.Name(), filepath.Join(dir, name))
 }
 
 func (p profile) credential() (string, error) {

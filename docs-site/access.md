@@ -1,5 +1,5 @@
 # Users, roles & access
-> **Last updated:** 2026-12-13 (named MCP profiles and legacy pairing). **Status:** Current.
+> **Last updated:** 2026-12-13 (optional MCP route and error categories). **Status:** Current.
 
 Every account has a **role** and a **scope**. The role decides what the
 user may do. The scope decides on which services.
@@ -312,6 +312,22 @@ ssh -N -o ExitOnForwardFailure=yes -L "$HOME/.config/touchgrass/tools.sock:127.0
 ```
 
 Replace HOST with the approved SSH target. Keep the tunnel running. In a second terminal run `touchgrass-mcp --check`, then `codex mcp add touchgrass -- "$HOME/.local/bin/touchgrass-mcp"` in a client supporting MCP. Start a fresh session. For a missing socket reconnect the tunnel. Remove a stale socket only after verifying its tunnel stopped. For a denial check scope, account status, time range, expiry and the 60-call per minute limit. Retry a proposal with the same idempotency key and identical fields.
+
+### Optional diagnostics for SDK logs
+
+On servers with the diagnostics extension, add exact names to a service in the private developer manifest. For example, a service can include these fields alongside its existing owner, revision and environment.
+
+```json
+{
+  "Events": ["request.done"],
+  "Routes": ["/tasks/:id"],
+  "ErrorCodes": ["TASK_FAILED"]
+}
+```
+
+For an approved event, `search_logs` and `get_trace` return optional `route` and `error_code` fields when the SDK attributes `route.value` and `errorCode.value` match that service's lists exactly. A template matches only the literal template supplied by the application. Never configure actual identifiers, credentials, query strings or exception text. Use a fixed template or category at the source. Omitted lists expose no new fields. Container results, `other` events and summary grouping retain their existing shape. Narrow the time range or lower the row limit if the response exceeds 64 KiB.
+
+The server re-reads the manifest on each call. Invalid names can deny every grant. Validate all entries, keep the previous file, replace atomically and run the profile check immediately. Older servers ignore the two new lists. No new grant, database migration or bridge change is needed for these fields.
 
 ### Investigation and review
 

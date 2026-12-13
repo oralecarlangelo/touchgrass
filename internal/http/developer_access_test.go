@@ -29,7 +29,7 @@ type developerFixture struct {
 func (f developerFixture) inventory(t *testing.T, revision string, present bool, at int64) {
 	t.Helper()
 
-	m := service.Manifest{Environment: "test", Owner: "local", Revision: revision, ObservedAt: at, Events: []string{"request.done"}, Entries: map[string]service.Requirement{
+	m := service.Manifest{Environment: "test", Owner: "local", Revision: revision, ObservedAt: at, Events: []string{"request.done"}, Routes: []string{"/tasks/:id"}, ErrorCodes: []string{"TASK_FAILED"}, Entries: map[string]service.Requirement{
 		"FEATURE_PREVIEW": {Classification: "internal", Phase: "runtime", Present: &present},
 	}}
 
@@ -91,7 +91,9 @@ func TestDeveloperProjection(t *testing.T) {
 	t.Parallel()
 	f := newDeveloperFixture(t)
 	line := model.SDKLog{ServiceID: sampleID, Ts: time.Now(), Level: "error", Severity: 17, Message: "do not return sensitive text", TraceID: "trace-a"}
+	line.Attributes = map[string]model.SDKLogAttribute{"route": {Value: "/tasks/sensitive", Type: "string"}, "errorCode": {Value: "sensitive", Type: "string"}}
 	second := line
+	second.Attributes = map[string]model.SDKLogAttribute{"route": {Value: "/tasks/:id", Type: "string"}, "errorCode": {Value: "TASK_FAILED", Type: "string"}}
 
 	second.Message = "request.done"
 	if _, err := store.NewSDKLogStore(f.db).InsertBatch(t.Context(), []model.SDKLog{line, second}); err != nil {
@@ -106,7 +108,7 @@ func TestDeveloperProjection(t *testing.T) {
 		Cursor string
 		Rows   []store.Signal
 	}
-	if err := json.Unmarshal([]byte(out), &page); err != nil || page.Cursor == "" || len(page.Rows) != 1 || page.Rows[0].Event != "request.done" {
+	if err := json.Unmarshal([]byte(out), &page); err != nil || page.Cursor == "" || len(page.Rows) != 1 || page.Rows[0].Event != "request.done" || page.Rows[0].Route != "/tasks/:id" || page.Rows[0].ErrorCode != "TASK_FAILED" {
 		t.Fatal(out)
 	}
 

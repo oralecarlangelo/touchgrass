@@ -112,8 +112,12 @@ Statement-level metrics are optional and need a maintenance window:
 2. Add `pg_stat_statements` to `shared_preload_libraries` using the platform's
    managed configuration, restart PostgreSQL, and run
    `CREATE EXTENSION IF NOT EXISTS pg_stat_statements` in the target database.
-3. Confirm application health and numeric statement rows. Touch Grass stores
-   query ID and numeric deltas only, never raw SQL or parameters.
+3. Confirm application health and numeric statement rows. Touch Grass calls
+   `pg_stat_statements(false)` to omit SQL text, filters to the configured
+   database and sums visible counters across roles for each query ID. The
+   top 50 by cumulative execution time supply numeric deltas. On a shared
+   cluster, earlier samples can include other databases. Compare fresh
+   buckets after deployment and monitor other databases separately.
 4. Roll back by disabling statement collection first. To remove the server
    preload, schedule another restart, restore the prior parameter value, and
    optionally drop the extension only after retention/ownership review.

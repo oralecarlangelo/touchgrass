@@ -66,6 +66,22 @@ func checkPostgresBatch(t *testing.T, runner *stubRunner) {
 	}
 }
 
+func TestPostgresStatementScope(t *testing.T) {
+	t.Parallel()
+
+	sql := strings.Join(strings.Fields(postgresStatementsQuery), " ")
+	for _, clause := range []string{
+		"FROM pg_stat_statements(false)",
+		"dbid = (SELECT oid FROM pg_database WHERE datname = current_database())",
+		"queryid IS NOT NULL",
+		"GROUP BY queryid ORDER BY sum(total_exec_time) DESC LIMIT 50",
+	} {
+		if !strings.Contains(sql, clause) {
+			t.Errorf("missing statement collection constraint %q", clause)
+		}
+	}
+}
+
 func TestPostgresOptionalViewsDegradeIndependently(t *testing.T) {
 	t.Parallel()
 

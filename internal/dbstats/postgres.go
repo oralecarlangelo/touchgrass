@@ -47,7 +47,16 @@ var postgresMetricQueries = []postgresQuery{
 	{category: "wal", query: `/* touchgrass:wal */ SELECT metric, value FROM (SELECT 'wal_records' metric, wal_records::numeric value FROM pg_stat_wal UNION ALL SELECT 'wal_fpi', wal_fpi FROM pg_stat_wal UNION ALL SELECT 'wal_bytes', wal_bytes FROM pg_stat_wal) bounded`},
 }
 
-const postgresStatementsQuery = `/* touchgrass:statements */ SELECT queryid, calls, total_exec_time, rows, shared_blks_hit, shared_blks_read, temp_blks_read, temp_blks_written FROM pg_stat_statements ORDER BY total_exec_time DESC LIMIT 50`
+// Skip query text at the source. The extension is cluster-wide, and multiple
+// roles can contribute to the same per-database fingerprint.
+const postgresStatementsQuery = `/* touchgrass:statements */
+SELECT queryid, sum(calls), sum(total_exec_time), sum(rows),
+       sum(shared_blks_hit), sum(shared_blks_read), sum(temp_blks_read), sum(temp_blks_written)
+FROM pg_stat_statements(false)
+WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
+  AND queryid IS NOT NULL
+GROUP BY queryid
+ORDER BY sum(total_exec_time) DESC LIMIT 50`
 
 const postgresStatementsSetupQuery = `/* touchgrass:statements_setup */ SELECT CASE
 	WHEN NOT EXISTS (SELECT 1 FROM pg_extension WHERE extname='pg_stat_statements') THEN 'extension_missing'

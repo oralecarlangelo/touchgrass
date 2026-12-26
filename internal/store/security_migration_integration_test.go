@@ -69,7 +69,7 @@ func TestContainerSecurityMigrationRehearsalOnBackupCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	want := strings.Fields("0019 0020 0021 0022 0023 0024 0025 0026 0027 0028 0029 0030 0031 0032 0033 0034 0035")
+	want := strings.Fields("0019 0020 0021 0022 0023 0024 0025 0026 0027 0028 0029 0030 0031 0032 0033 0034 0035 0036")
 	if !slices.Equal(applied, want) {
 		t.Fatalf("applied migrations = %v, want %v", applied, want)
 	}

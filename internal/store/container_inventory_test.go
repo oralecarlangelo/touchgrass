@@ -231,8 +231,8 @@ func TestContainerMetricsMigrationLeavesExistingSampleTimeUnknown(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	if !slices.Equal(applied, []string{"0032", "0033", "0034", "0035"}) {
-		t.Fatalf("applied migrations = %v, want [0032 0033 0034 0035]", applied)
+	if !slices.Equal(applied, []string{"0032", "0033", "0034", "0035", "0036"}) {
+		t.Fatalf("applied migrations = %v, want [0032 0033 0034 0035 0036]", applied)
 	}
 
 	legacy, err := NewContainerStore(db).Get(ctx, "api-old")

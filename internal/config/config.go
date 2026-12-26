@@ -105,6 +105,7 @@ const (
 
 // Config is the validated touchgrass runtime configuration.
 type Config struct {
+	Diagnostics Diagnostics
 	// Addr is the TCP address the HTTP server listens on.
 	Addr string
 	// DB is the SQLite file path, or :memory: for tests.
@@ -293,6 +294,10 @@ type securityEventConfig struct {
 
 // load resolves configuration using getenv so tests can stub the environment.
 func load(getenv func(string) string) (Config, error) {
+	diagnostics, err := loadDiagnostics(getenv)
+	if err != nil {
+		return Config{}, err
+	}
 	mode := getenv("TOUCHGRASS_DOCKER_POLLING")
 	if mode != "" && mode != "on" && mode != "off" {
 		return Config{}, errors.New("TOUCHGRASS_DOCKER_POLLING must be on or off")
@@ -342,6 +347,7 @@ func load(getenv func(string) string) (Config, error) {
 		DB:                         listen.db,
 		Env:                        listen.env,
 		HostRoot:                   listen.hostRoot,
+		Diagnostics:                diagnostics,
 		DisableDockerPolling:       mode == "off",
 		MetricsInterval:            schedule.metrics,
 		InventoryInterval:          schedule.inventory,

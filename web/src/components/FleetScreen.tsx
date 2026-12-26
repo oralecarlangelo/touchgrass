@@ -1,3 +1,5 @@
+import { useLocationHash } from '@/lib/use-location-hash.ts';
+import { isDiagnosticTarget } from '@/lib/diagnostics.ts';
 import ClusterFleet from './ClusterFleet.tsx';
 import MachineFleet from './MachineFleet.tsx';
 import { Fragment, lazy, Suspense, useEffect, useRef, useState } from 'react';
@@ -151,17 +153,44 @@ interface ContainerPage {
   hasNext: boolean;
 }
 
-export default function FleetScreen({
-  onUnauthorized,
-  onSelectService,
-  onSelectContainer,
-  isAdmin,
-}: {
+interface FleetProps {
   onUnauthorized: () => void;
   onSelectService: (id: string) => void;
   onSelectContainer: (id: string) => void;
   isAdmin: boolean;
-}) {
+  canProfile?: boolean;
+}
+
+const FleetDiagnostics = lazy(() => import('./performance/FleetDiagnostics.tsx'));
+const TargetDiagnostics = lazy(() => import('./performance/TargetDiagnostics.tsx'));
+
+export default function FleetScreen(props: FleetProps) {
+  const hash = useLocationHash('fleet');
+  const params = new URLSearchParams(hash?.split('?')[1]);
+  const target = params.get('diagnostics');
+  if (!target || (target !== 'all' && !isDiagnosticTarget(target))) return <Inventory {...props} />;
+
+  const at = params.get('at');
+  const incident = at && Number.isFinite(Date.parse(at)) ? Date.parse(at) : undefined;
+  return (
+    <div className="min-w-0 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-lg font-semibold tracking-tight">Fleet diagnostics</h1>
+        <Button asChild variant="outline" size="sm">
+          {target === 'all' ? <a href="#/fleet">Back to fleet</a> : <a href="#/fleet?diagnostics=all">All targets</a>}
+        </Button>
+      </div>
+      <Suspense fallback={<Skeleton className="h-64" />}>
+        {target === 'all'
+          ? <FleetDiagnostics onUnauthorized={props.onUnauthorized} />
+          : <TargetDiagnostics key={hash} id={target} incident={incident}
+              canProfile={props.canProfile} onUnauthorized={props.onUnauthorized} />}
+      </Suspense>
+    </div>
+  );
+}
+
+function Inventory({ onUnauthorized, onSelectService, onSelectContainer, isAdmin }: FleetProps) {
   const [system, setSystem] = useState<SystemSnapshot | null>(null);
   const showDocker = !system?.docker_polling_disabled;
   const heartbeat = system?.host_freshness ?? system?.freshness;
@@ -315,7 +344,10 @@ export default function FleetScreen({
 
   return (
     <div className="space-y-4">
-      <h1 className="text-lg font-semibold tracking-tight">Fleet</h1>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-lg font-semibold tracking-tight">Fleet</h1>
+        <Button asChild variant="outline" size="sm"><a href="#/fleet?diagnostics=all">Diagnostics</a></Button>
+      </div>
       <ClusterFleet cluster={system?.cluster} unavailable={systemError !== null} />
       <MachineFleet machines={system?.machines} unavailable={systemError !== null} />
 

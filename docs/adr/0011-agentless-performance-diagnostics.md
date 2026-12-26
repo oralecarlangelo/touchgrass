@@ -74,3 +74,9 @@ ARM64 feasibility, security, privacy, and load decision.
 - The Performance workspace supports investigation and drill-down into existing
   Logs, Issues, Deployments, Fleet, and Database views without claiming an
   exact causal trace.
+
+## Addendum • 27 December 2026 • Opt-in local diagnostics
+
+Local Linux resource sampling may read bounded numeric cgroup v2 counters and process metadata from the native host. It does not query the Docker daemon. Store trend buckets per target generation separately from performance aggregates. Short process snapshots require host management access and never enter the database.
+
+Allow one additional class of diagnostic data for explicitly requested CPU captures. The optional isolated helper reduces user-space stack samples to bounded symbol labels and counts. These labels can reveal implementation details. Only fleet administrators may request captures or view frames. No application instrumentation, raw addresses, paths, request data or persisted profile files are part of this contract. Keep at most five results in volatile memory, expire them after one hour and audit actions without frames. The helper has a separate installation, privilege boundary and timeout. The server runs without profiling capabilities. Permission failure disables capture while trends remain usable.

@@ -483,6 +483,8 @@ export default function App() {
               />
             ) : selectedContainerId !== null ? (
               <ContainerDetail
+                canReadDiagnostics={can('host.read')}
+                canProfile={can('host.manage')}
                 id={selectedContainerId}
                 onBack={() => setSelectedContainerId(null)}
                 onUnauthorized={handleUnauthorized}
@@ -564,6 +566,7 @@ export default function App() {
               <ImagesScreen onUnauthorized={handleUnauthorized} isAdmin={can('host.manage')} />
             ) : view === 'fleet' ? (
               <FleetScreen
+                canProfile={can('host.manage')}
                 onUnauthorized={handleUnauthorized}
                 onSelectService={handleSelectService}
                 onSelectContainer={setSelectedContainerId}

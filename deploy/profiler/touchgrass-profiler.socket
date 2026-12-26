@@ -1,0 +1,13 @@
+[Unit]
+Description=Touch Grass local CPU profiler
+
+[Socket]
+ListenStream=/run/touchgrass-profiler.sock
+SocketUser=touchgrass
+SocketMode=0600
+Accept=yes
+MaxConnections=3
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

@@ -153,3 +153,31 @@ The current preview supports one trusted namespace visible to host.read users. T
 ### Several services on the same host
 
 An inventory row may add a `services` object mapping service IDs to named checks, for example `{"catalog-ui":"site","catalog-jobs":"jobs"}`. Configure each observe-only service with its mapped target, such as `machine://east/checks/site`. A matching fresh check controls that service independently of the host’s primary service state. A mismatch, absent check or stale report gives unknown health. A systemd check indicates process state only. Fleet links each mapping to its own application logs. Existing service_id mappings keep their ready and state targets.
+
+## Container diagnostics
+
+Open **Fleet → Diagnostics** on a native Linux cgroup v2 installation. Set `TOUCHGRASS_DIAGNOSTICS=observe` and restart Touch Grass to begin one-minute sampling. The default is `off`. Local inventory must be enabled. No change to monitored applications is required. The sampler matches the standard Docker cgroupfs and systemd layouts and looks for Docker, containerd and Touch Grass under system.slice. Custom layouts, remote engines, missing permissions and private container namespaces may leave targets or counters unavailable. Avoid broadening host permissions to fill gaps.
+
+Fleet readers can sort by share of total host CPU, anonymous memory, signed 30-minute growth and write rate. Rates require two readings. A dash means unknown. A new container generation starts a new baseline. Host daemon consumption is separate from application consumption. Disk rates describe kernel accounting, which can omit or delay buffered writes. They do not identify files or predict storage charges.
+
+Open a target to review the last day. The server retains minute samples for up to a day and hourly aggregates for up to seven days, with earlier eviction at 131,072 buckets or 2,048 target generations. The logical budget is approximately 32 MiB. Physical SQLite, WAL and backup space can differ. Administrators can request a live one-second process ranking, limited to 128 processes and one drill-down every five seconds. Short-lived processes can be missed. Process memory can include shared pages.
+
+### In-app alerts
+
+Start in observe mode. Review debug-level dry-run findings over normal and peak traffic for 24–48 hours. Set `TOUCHGRASS_DIAGNOSTICS=alerts` to enable inbox notifications. These initial rules are fixed and separate from the service rule editor.
+
+- CPU averages at least 25% of the entire host over five minutes.
+- Anonymous memory lows rise across three ten-minute windows by at least 64 MiB and 20% overall, after a startup allowance. This is a possible retention signal. Use runtime-specific evidence to confirm a leak.
+- The five-minute write rate averages at least 2 MiB/s and three times the prior hour's median, with at least three minutes at or above 2 MiB/s.
+
+Findings require sufficient observations for the same generation. Repeat alerts have a 30-minute cooldown. Recovery needs two consecutive healthy evaluations. Missing readings cannot signal recovery. Managed notifications follow service scope. Host notifications are fleet-wide. Opening detailed diagnostics requires fleet access.
+
+### Capture a CPU profile
+
+An administrator must install the optional local profiler separately and set `TOUCHGRASS_PROFILER=on`. See the distribution's `deploy/profiler/README.md` for systemd units, permission checks and staging validation. Use a dedicated service account. Never grant the web server profiling capabilities. The helper samples one cgroup's user-space CPU at 49 Hz for 15 seconds. Capture is manual, with one active job and a five-minute server cooldown. Use **Cancel** to stop early.
+
+Set `TOUCHGRASS_PROTECTED_ROUTE` to a canonical family such as `checkout` when using the configured Nginx timing source. With this setting, capture requires fresh coverage and matching non-preflight traffic in the previous five completed minutes. Errors, very slow responses, or a sustained latency breach block capture. The guard evaluates the timing data independently of the alert inbox. It cannot detect unobserved payment problems. Host pressure, a stale inventory, recent lifecycle events and managed deployment activity also block capture. External deployment visibility depends on event collection.
+
+Read the flame graph from callers to callees. Width represents sampled CPU share, not elapsed request time. Zoom or search to inspect a branch. The ranked table separates self from inclusive samples. Missing symbols and stripped binaries reduce precision. JavaScript frames may remain unresolved. A profile cannot reconstruct past stacks or time spent waiting for I/O. Compare its window with route latency and dependency metrics in Performance.
+
+Frames stay in memory for up to an hour, limited to five profiles across the host. Restarting Touch Grass clears them. To stop, cancel active captures, turn profiling off, disable the helper socket and restart Touch Grass. Set diagnostics to off to stop trends and notifications as well. Existing database history remains subject to trimming when sampling resumes.

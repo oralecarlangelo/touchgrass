@@ -406,8 +406,8 @@ func TestRouteTableIsConsistent(t *testing.T) {
 		}
 	}
 
-	if len(seen) != 117 {
-		t.Errorf("route table has %d routes, want 117", len(seen))
+	if len(seen) != 123 {
+		t.Errorf("route table has %d routes, want 123", len(seen))
 	}
 }
 
@@ -557,6 +557,10 @@ func TestAllServicesAccountsMatchTheLegacyGate(t *testing.T) {
 
 	adminOnly := append(slices.Clone(legacyAdminOnly), adminOnlySince31...)
 	adminOnly = append(adminOnly,
+		"GET /api/diagnostics/{id}/status",
+		"GET /api/diagnostics/{id}/processes",
+		"POST /api/diagnostics/{id}/profiles",
+		"POST /api/diagnostics/{id}/cancel",
 		"GET /api/developer-grants",
 		"POST /api/developer-grants",
 		"POST /api/developer-grants/{id}/rotate",

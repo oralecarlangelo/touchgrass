@@ -27,6 +27,7 @@ const (
 
 // Config wires a Server.
 type Config struct {
+	Diagnostics     *service.Diagnostics
 	Developer       *service.Developer
 	ClusterFile     string
 	Objects         *objectstore.Client
@@ -63,6 +64,7 @@ type Config struct {
 
 // Server is the touchgrass HTTP server.
 type Server struct {
+	diagnostics     *service.Diagnostics
 	developer       *service.Developer
 	clusterFile     string
 	objects         *objectstore.Client
@@ -134,6 +136,7 @@ func New(cfg Config) *Server {
 		machines:        cfg.Machines,
 		database:        cfg.Database,
 		onboarding:      cfg.Onboarding,
+		diagnostics:     cfg.Diagnostics,
 		performance:     cfg.Performance,
 		fleetInventory:  cfg.FleetInventory,
 		security:        cfg.Security,

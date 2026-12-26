@@ -6,6 +6,7 @@ import (
 
 // Audit actions recorded in the append-only log.
 const (
+	AuditProfile              = "profile"
 	AuditCutover              = "cutover"
 	AuditRollback             = "rollback"
 	AuditLogin                = "login"

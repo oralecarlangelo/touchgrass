@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -12,6 +12,10 @@ import {
   type ContainerDetailResponse,
   type SecurityFinding,
 } from '@/lib/api.ts';
+
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+
+const TargetDiagnostics = lazy(() => import('./performance/TargetDiagnostics.tsx'));
 
 function DetailRow({ label, value }: { label: string; value: string }) {
   return (
@@ -103,10 +107,14 @@ export default function ContainerDetail({
   onBack,
   onUnauthorized,
   onSelectSecurityFinding,
+  canReadDiagnostics,
+  canProfile,
 }: {
   id: string;
   onBack: () => void;
   onUnauthorized: () => void;
+  canReadDiagnostics?: boolean;
+  canProfile?: boolean;
   onSelectSecurityFinding?: (id: number) => void;
 }) {
   const [detail, setDetail] = useState<ContainerDetailResponse | null>(null);
@@ -150,6 +158,22 @@ export default function ContainerDetail({
           <Skeleton className="h-72 w-full" />
           <Skeleton className="h-72 w-full" />
         </div>
+      ) : canReadDiagnostics ? (
+        <Tabs defaultValue="overview" key={id}>
+          <TabsList aria-label="Container">
+            <TabsTrigger value="overview">Overview</TabsTrigger>
+            <TabsTrigger value="diagnostics">Diagnostics</TabsTrigger>
+          </TabsList>
+          <TabsContent value="overview">
+            <ContainerDetailView detail={detail} findings={findings} onSelectFinding={onSelectSecurityFinding} />
+          </TabsContent>
+          <TabsContent value="diagnostics">
+            <Suspense fallback={<Skeleton className="h-64" />}>
+              <TargetDiagnostics id={detail.container.id} canProfile={canProfile}
+                stopped={detail.container.state !== 'running' || !detail.container.current || !detail.container.present} onUnauthorized={onUnauthorized} />
+            </Suspense>
+          </TabsContent>
+        </Tabs>
       ) : (
         <ContainerDetailView detail={detail} findings={findings} onSelectFinding={onSelectSecurityFinding} />
       )}

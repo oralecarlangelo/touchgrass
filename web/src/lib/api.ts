@@ -2122,3 +2122,73 @@ export function developerOverview(signal:AbortSignal) {
 export function developerCommand(path:string,body:unknown) {
   return request<{Token?:string; Grant?:{ID:string}; disabled?:boolean}|null>('/api/developer-grants'+path,jsonBody(body));
 }
+
+export interface ResourceSample {
+  id: string;
+  name: string;
+  service_id: string;
+  generation: string;
+  at: string;
+  cpu: number | null;
+  memory: number | null;
+  anon: number | null;
+  anon_growth: number | null;
+  cache: number | null;
+  limit: number | null;
+  oom: number | null;
+  write_bps: number | null;
+}
+
+export interface ResourceProcess {
+  pid: number;
+  name: string;
+  cpu: number | null;
+  rss: number | null;
+  write_bps: number | null;
+}
+
+export interface ProfileStack {
+  frames: string[];
+  count: number;
+}
+
+export interface CPUProfile {
+  id: string;
+  generation: string;
+  started_at: string;
+  state: 'running' | 'complete' | 'failed' | 'cancelled';
+  reason: string;
+  stacks: ProfileStack[];
+}
+
+export function fetchDiagnostics(signal: AbortSignal) {
+  return request<{ enabled: boolean; samples: ResourceSample[] }>('/api/diagnostics', { signal, cache: 'no-store' });
+}
+
+function diagnosticPath(id: string) {
+  return `/api/diagnostics/${encodeURIComponent(id)}`;
+}
+
+export function fetchResourceHistory(id: string, signal: AbortSignal, historical: boolean) {
+  return request<{ samples: ResourceSample[]; ready: boolean; reason: string; profiles: CPUProfile[] }>(
+    diagnosticPath(id) + (historical ? '?hours=168' : ''), { signal, cache: 'no-store' },
+  );
+}
+
+export function fetchResourceProcesses(id: string, generation: string, signal: AbortSignal) {
+  return request<{ processes: ResourceProcess[]; truncated: boolean }>(
+    `${diagnosticPath(id)}/processes?generation=${encodeURIComponent(generation)}`, { signal, cache: 'no-store' },
+  );
+}
+
+export function fetchProfileStatus(id: string, signal: AbortSignal) {
+  return request<{ profiles: CPUProfile[] }>(`${diagnosticPath(id)}/status`, { signal, cache: 'no-store' });
+}
+
+export function captureProfile(id: string, generation: string) {
+  return request<CPUProfile>(`${diagnosticPath(id)}/profiles`, jsonBody({ generation }));
+}
+
+export function cancelProfile(id: string, profileId: string) {
+  return request<{ ok: boolean }>(`${diagnosticPath(id)}/cancel`, jsonBody({ id: profileId }));
+}

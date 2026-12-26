@@ -2094,6 +2094,84 @@ paths:
                             type: array
                             items: { $ref: '#/components/schemas/HistoryPoint' }
         '400': { $ref: '#/components/responses/BadRequest' }
+  /diagnostics:
+    get:
+      summary: Latest local resource samples
+      x-touchgrass-capability: host.read
+      x-touchgrass-scope: fleet
+      responses:
+        '200': {description: Latest local resource samples}
+        '403': {description: Fleet permission required}
+  /diagnostics/{id}:
+    get:
+      summary: Resource history and CPU profiles
+      x-touchgrass-capability: host.read
+      x-touchgrass-scope: fleet
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string}}
+        - {in: query, name: hours, schema: {type: integer, enum: [24, 168]}}
+      responses:
+        '200': {description: Resource history and CPU profiles}
+        '403': {description: Fleet permission required}
+  /diagnostics/{id}/status:
+    get:
+      summary: Profile status without frame data
+      x-touchgrass-capability: host.manage
+      x-touchgrass-scope: fleet
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string}}
+      responses:
+        '200': {description: Active and recent profile metadata}
+        '403': {description: Fleet permission required}
+  /diagnostics/{id}/processes:
+    get:
+      summary: Sample active processes for this generation
+      x-touchgrass-capability: host.manage
+      x-touchgrass-scope: fleet
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string}}
+        - {in: query, name: generation, required: true, schema: {type: string}}
+      responses:
+        '200': {description: Sample active processes for this generation}
+        '403': {description: Fleet permission required}
+  /diagnostics/{id}/profiles:
+    post:
+      summary: Request a bounded CPU profile
+      x-touchgrass-capability: host.manage
+      x-touchgrass-scope: fleet
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [generation]
+              properties:
+                generation: {type: string}
+      responses:
+        '202': {description: Request a bounded CPU profile}
+        '403': {description: Fleet permission required}
+  /diagnostics/{id}/cancel:
+    post:
+      summary: Cancel an active capture
+      x-touchgrass-capability: host.manage
+      x-touchgrass-scope: fleet
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id: {type: string}
+      responses:
+        '200': {description: Cancel an active capture}
+        '403': {description: Fleet permission required}
   /performance/summary:
     get:
       x-touchgrass-capability: host.read

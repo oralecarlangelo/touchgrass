@@ -23,6 +23,7 @@ import {
   type Notification,
   type ServiceView,
 } from '@/lib/api.ts';
+import { diagnosticHref } from '@/lib/diagnostics.ts';
 import { formatTime, timeAgo } from '@/lib/format.ts';
 import { alertInvestigation, investigationHref } from '@/lib/investigation.ts';
 import { notificationPresentation, notificationTypeLabel } from '@/lib/notification-presentation.ts';
@@ -175,6 +176,7 @@ function NotificationFeed({
     const isUnread = item.read_at === null;
     const service = services.find(({ id }) => id === item.service_id)?.name || item.service_id;
     const Icon = item.kind === 'security' ? ShieldAlert : item.kind === 'deploy' ? GitBranch : Bell;
+    const diagnostics = can('host.read') ? diagnosticHref(item) : null;
     const filters = alertInvestigation(item);
     const links = filters === null ? [] : destinations.filter(({ view, capability }) => filters.serviceId
       ? can(capability, filters.serviceId)
@@ -200,6 +202,9 @@ function NotificationFeed({
             <span aria-hidden="true">·</span>
             <time dateTime={item.created_at} title={formatTime(item.created_at)}>{timeAgo(item.created_at)}</time>
           </p>
+          {diagnostics && <a className="text-primary text-xs underline underline-offset-4" href={diagnostics}>
+            View diagnostics at detection
+          </a>}
           {(findingId !== null && can('security.read') || links.length > 0) && (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
               {findingId !== null && can('security.read') && (

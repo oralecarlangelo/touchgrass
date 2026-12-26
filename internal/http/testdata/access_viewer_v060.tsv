@@ -91,6 +91,12 @@ POST /api/docker/images/prune	403	403	403
 DELETE /api/docker/images/{id}	403	403	403
 POST /api/docker/images/{id}/tags	403	403	403
 DELETE /api/docker/images/{id}/tags	403	403	403
+GET /api/diagnostics	reach	403	403
+GET /api/diagnostics/{id}	reach	403	403
+GET /api/diagnostics/{id}/status	403	403	403
+GET /api/diagnostics/{id}/processes	403	403	403
+POST /api/diagnostics/{id}/profiles	403	403	403
+POST /api/diagnostics/{id}/cancel	403	403	403
 GET /api/performance/summary	reach	403	403
 GET /api/performance/timeline	reach	403	403
 GET /api/performance/routes	reach	403	403

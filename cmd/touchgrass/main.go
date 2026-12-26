@@ -187,6 +187,7 @@ func startBackground(
 
 // serveServices wires HTTP handlers to domain services.
 type serveServices struct {
+	diagnostics *service.Diagnostics
 	developer   *service.Developer
 	machines    *service.Machines
 	inventory   *service.Inventory
@@ -272,6 +273,7 @@ func newServeServer(
 		System:         services.system,
 		Database:       services.database,
 		Onboarding:     services.onboarding,
+		Diagnostics:    services.diagnostics,
 		Performance:    services.performance,
 		FleetInventory: services.fleet,
 		Security:       services.security,
@@ -470,9 +472,18 @@ func runServe(args []string) error {
 	}, &group, logger)
 	group.Go(func() { securityService.RunSuppressionExpiry(ctx, time.Minute) })
 
+	diagnostics := service.NewDiagnostics(service.DiagnosticsConfig{
+		Settings: cfg.Diagnostics, DB: db, Inventory: fleetInventory, Audit: audit,
+		ServiceID: cfg.PerformanceServiceID, Logger: logger,
+		Busy: func(id string) bool { return cutover.Active(id) || envService.Active(id) || databases.Active() },
+	})
+	if cfg.Diagnostics.Enabled && !cfg.DisableDockerPolling {
+		group.Go(func() { diagnostics.Run(ctx) })
+	}
 	server, err := newServeServer(cfg, logger, serveServices{
-		developer: service.NewDeveloper(db, os.Getenv("TOUCHGRASS_DEVELOPER_MANIFEST")).WithReports(machines),
-		machines:  machines, inventory: inv, sampler: sampler, deploys: deploys,
+		diagnostics: diagnostics,
+		developer:   service.NewDeveloper(db, os.Getenv("TOUCHGRASS_DEVELOPER_MANIFEST")).WithReports(machines),
+		machines:    machines, inventory: inv, sampler: sampler, deploys: deploys,
 		cutover: cutover, audit: audit, auth: auth, users: managedUsers, events: hub,
 		ingestor: ingestor, logs: collector, sdkLogs: sdkLogs, system: sys,
 		database: databases, onboarding: onboarding, performance: performance,

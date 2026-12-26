@@ -202,3 +202,8 @@ func firstStatus(raw string) (int, error) {
 	}
 	return 0, nil
 }
+
+// KnownRoute reports whether a name is a canonical timing bucket.
+func KnownRoute(name string) bool {
+	return name != "" && name != "other" && allowedRouteFamilies[name] == name
+}

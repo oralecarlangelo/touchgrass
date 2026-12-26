@@ -75,13 +75,13 @@ func NewPostgres(cfg PostgresConfig) *Postgres {
 		timeout = defaultSourceTimeout
 	}
 
-	command, args := "docker", []string{"exec", cfg.Container, "psql"}
+	command, args := "docker", []string{"exec", "-i", cfg.Container, "psql"}
 	if cfg.Address != "" {
 		host, port, _ := net.SplitHostPort(cfg.Address) // Validated at startup.
 		command, args = "psql", []string{"-w", "-h", host, "-p", port}
 	}
 
-	args = append(args, "-X", "-A", "-t", "-F", "\t", "-U", cfg.User, "-d", cfg.Database, "-c")
+	args = append(args, "-X", "-q", "-A", "-t", "-F", "\t", "-U", cfg.User, "-d", cfg.Database, "-f", "-")
 
 	return &Postgres{runner: runner, timeout: timeout, command: command, args: args}
 }
@@ -90,16 +90,27 @@ func NewPostgres(cfg PostgresConfig) *Postgres {
 // reduced to safe categories and do not discard healthy metrics.
 func (p *Postgres) Collect(ctx context.Context) (model.PostgresSnapshot, error) {
 	snapshot := model.PostgresSnapshot{SampledAt: time.Now().UTC(), Metrics: map[string]model.NumericSample{}, Statements: map[string]model.PostgresStatementSnapshot{}}
+
+	ctx, cancel := context.WithTimeout(ctx, p.timeout)
+	defer cancel()
+
+	raw, err := p.runner.Run(ctx, p.command, postgresBatch(), p.args...)
+	if err != nil {
+		return snapshot, errors.New("postgres_database_unavailable")
+	}
+
+	results := postgresResults(string(raw))
 	for _, query := range postgresMetricQueries {
-		output, err := p.query(ctx, query.query)
-		if err != nil {
+		output := results[query.category]
+		if output == "" {
 			if query.required {
 				return snapshot, fmt.Errorf("postgres_%s_unavailable", query.category)
 			}
 			snapshot.Errors = append(snapshot.Errors, "postgres_"+query.category+"_unavailable")
 			continue
 		}
-		metrics, err := parsePostgresMetrics(string(output))
+
+		metrics, err := parsePostgresMetrics(output)
 		if err != nil {
 			if query.required {
 				return snapshot, fmt.Errorf("postgres_%s_invalid", query.category)
@@ -112,28 +123,63 @@ func (p *Postgres) Collect(ctx context.Context) (model.PostgresSnapshot, error) 
 		}
 	}
 
-	output, err := p.query(ctx, postgresStatementsQuery)
-	if err != nil {
-		snapshot.Errors = append(snapshot.Errors, p.statementsErrorCategory(ctx))
-	} else {
-		statements, parseErr := parsePostgresStatements(string(output))
-		if parseErr != nil {
-			snapshot.Errors = append(snapshot.Errors, "postgres_statements_invalid")
-		} else {
-			snapshot.Statements = statements
-		}
+	output, ok := results["statements"]
+	if !ok {
+		snapshot.Errors = append(snapshot.Errors, statementsErrorCategory(results["statements_setup"]))
+		return snapshot, nil
 	}
+
+	statements, parseErr := parsePostgresStatements(output)
+	if parseErr != nil {
+		snapshot.Errors = append(snapshot.Errors, "postgres_statements_invalid")
+		return snapshot, nil
+	}
+
+	snapshot.Statements = statements
 
 	return snapshot, nil
 }
 
-func (p *Postgres) statementsErrorCategory(ctx context.Context) string {
-	output, err := p.query(ctx, postgresStatementsSetupQuery)
-	if err != nil {
-		return "postgres_statements_unavailable"
+// Each query runs in its own transaction. psql continues after an unavailable
+// optional view and reports its status without copying stderr into the result.
+func postgresBatch() string {
+	var batch strings.Builder
+	for _, query := range postgresMetricQueries {
+		batch.WriteString(query.query + ";\n\\echo tg_" + query.category + " :ERROR\n")
 	}
 
-	switch strings.TrimSpace(string(output)) {
+	batch.WriteString(postgresStatementsQuery + ";\n\\echo tg_statements :ERROR\n")
+	batch.WriteString("\\if :ERROR\n" + postgresStatementsSetupQuery + ";\n\\echo tg_statements_setup :ERROR\n\\endif\n")
+
+	return batch.String()
+}
+
+// Only a successful end marker commits a result, including a valid empty
+// pg_stat_statements result. Discard rows from failed or truncated queries.
+func postgresResults(raw string) map[string]string {
+	results := map[string]string{}
+
+	var rows strings.Builder
+
+	for line := range strings.SplitSeq(raw, "\n") {
+		marker, found := strings.CutPrefix(line, "tg_")
+		if !found {
+			rows.WriteString(line + "\n")
+			continue
+		}
+
+		if category, ok := strings.CutSuffix(marker, " false"); ok {
+			results[category] = rows.String()
+		}
+
+		rows.Reset()
+	}
+
+	return results
+}
+
+func statementsErrorCategory(output string) string {
+	switch strings.TrimSpace(output) {
 	case "extension_missing":
 		return "postgres_statements_extension_missing"
 	case "preload_required":
@@ -141,13 +187,6 @@ func (p *Postgres) statementsErrorCategory(ctx context.Context) string {
 	default:
 		return "postgres_statements_unavailable"
 	}
-}
-
-func (p *Postgres) query(ctx context.Context, query string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, p.timeout)
-	defer cancel()
-
-	return p.runner.Run(ctx, p.command, append(append([]string{}, p.args...), query)...)
 }
 
 func parsePostgresMetrics(raw string) (map[string]float64, error) {
@@ -188,6 +227,11 @@ func parsePostgresStatements(raw string) (map[string]model.PostgresStatementSnap
 		if len(parts) != 8 {
 			return nil, errors.New("invalid bounded postgres statement")
 		}
+
+		if _, err := strconv.ParseInt(parts[0], 10, 64); err != nil {
+			return nil, errors.New("invalid postgres statement identifier")
+		}
+
 		values := make([]float64, 7)
 		for index := range values {
 			value, err := strconv.ParseFloat(parts[index+1], 64)

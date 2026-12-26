@@ -51,7 +51,7 @@ func NewRedis(cfg RedisConfig) *Redis {
 		timeout = defaultSourceTimeout
 	}
 
-	command, args := "docker", []string{"exec", cfg.Container, "redis-cli", "--raw"}
+	command, args := "docker", []string{"exec", "-i", cfg.Container, "redis-cli", "--raw"}
 	if cfg.Address != "" {
 		host, port, _ := net.SplitHostPort(cfg.Address) // Validated at startup.
 
@@ -67,14 +67,30 @@ func NewRedis(cfg RedisConfig) *Redis {
 // Collect reads named INFO sections and SLOWLOG LEN only.
 func (r *Redis) Collect(ctx context.Context) (model.RedisSnapshot, error) {
 	snapshot := model.RedisSnapshot{SampledAt: time.Now().UTC(), Metrics: map[string]model.NumericSample{}, Commands: map[string]model.RedisCommandSnapshot{}}
+
+	ctx, cancel := context.WithTimeout(ctx, r.timeout)
+	defer cancel()
+
+	// One command per INFO section also works before Redis 7. Read the scalar
+	// first so the remaining replies can be split on their native headers.
+	input := "SLOWLOG LEN\nINFO " + strings.Join(redisSections, "\nINFO ") + "\n"
+
+	raw, err := r.runner.Run(ctx, r.command, input, r.args...)
+	if err != nil {
+		return snapshot, errors.New("redis_unavailable")
+	}
+
+	slowlog, info, _ := strings.Cut(string(raw), "\n")
+
+	sections := redisInfoSections(info)
 	for _, section := range redisSections {
-		output, err := r.run(ctx, "INFO", section)
-		if err != nil {
+		output, ok := sections[section]
+		if !ok {
 			snapshot.Errors = append(snapshot.Errors, "redis_"+section+"_unavailable")
 			continue
 		}
 		if section == "commandstats" {
-			commands, parseErr := parseRedisCommands(string(output))
+			commands, parseErr := parseRedisCommands(output)
 			if parseErr != nil {
 				snapshot.Errors = append(snapshot.Errors, "redis_commandstats_invalid")
 				continue
@@ -82,7 +98,8 @@ func (r *Redis) Collect(ctx context.Context) (model.RedisSnapshot, error) {
 			snapshot.Commands = commands
 			continue
 		}
-		metrics, parseErr := parseRedisMetrics(section, string(output))
+
+		metrics, parseErr := parseRedisMetrics(section, output)
 		if parseErr != nil {
 			snapshot.Errors = append(snapshot.Errors, "redis_"+section+"_invalid")
 			continue
@@ -92,11 +109,8 @@ func (r *Redis) Collect(ctx context.Context) (model.RedisSnapshot, error) {
 		}
 	}
 
-	output, err := r.run(ctx, "SLOWLOG", "LEN")
-	if err != nil {
-		snapshot.Errors = append(snapshot.Errors, "redis_slowlog_unavailable")
-	} else if value, parseErr := strconv.ParseFloat(strings.TrimSpace(string(output)), 64); parseErr == nil {
-		snapshot.Metrics["slowlog_length"] = model.NumericSample{Value: value}
+	if value, parseErr := strconv.ParseUint(strings.TrimSpace(slowlog), 10, 64); parseErr == nil {
+		snapshot.Metrics["slowlog_length"] = model.NumericSample{Value: float64(value)}
 	} else {
 		snapshot.Errors = append(snapshot.Errors, "redis_slowlog_invalid")
 	}
@@ -106,13 +120,16 @@ func (r *Redis) Collect(ctx context.Context) (model.RedisSnapshot, error) {
 	return snapshot, nil
 }
 
-func (r *Redis) run(ctx context.Context, command ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, r.timeout)
-	defer cancel()
+func redisInfoSections(info string) map[string]string {
+	sections := map[string]string{}
 
-	args := append([]string{}, r.args...)
+	_, info, _ = strings.Cut("\n"+info, "\n# ")
+	for block := range strings.SplitSeq(info, "\n# ") {
+		name, body, _ := strings.Cut(block, "\n")
+		sections[strings.ToLower(strings.TrimSpace(name))] = body
+	}
 
-	return r.runner.Run(ctx, r.command, append(args, command...)...)
+	return sections
 }
 
 func parseRedisMetrics(section, raw string) (map[string]model.NumericSample, error) {

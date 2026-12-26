@@ -143,7 +143,7 @@ const (
 	routineContainerExecRetention = 24 * time.Hour
 )
 
-// Run enforces age limits in one bounded batch per retention target, checks
+// Run enforces age limits in bounded batches per retention target, checks
 // budgets, and attempts a passive WAL checkpoint. Audit rows are deliberately
 // excluded.
 func (s *MaintenanceStore) Run(ctx context.Context, policy model.MaintenancePolicy) (model.MaintenanceResult, error) {
@@ -186,14 +186,20 @@ func (s *MaintenanceStore) Run(ctx context.Context, policy model.MaintenancePoli
 		return result, err
 	}
 
-	classBytes, err := s.classBytes(ctx)
-	if err != nil {
+	if err := s.ensureUsage(ctx); err != nil {
+		return result, err
+	}
+
+	if err := s.trimLogBudget(ctx, policy, &result); err != nil {
+		return result, err
+	}
+
+	classBytes := result.ClassBytes
+	if err := s.measureClasses(ctx, classBytes); err != nil {
 		return result, err
 	}
 	classes := []storageClass{
-		{name: "logs", limit: policy.LogMaxBytes, targets: []retentionTarget{
-			{table: "log_lines", timestamp: "ts"}, {table: "sdk_logs", timestamp: "ts"},
-		}},
+		{name: "logs", limit: policy.LogMaxBytes},
 		{name: "performance", limit: policy.PerformanceMaxBytes, targets: []retentionTarget{
 			{table: "metrics", timestamp: "sampled_at"},
 			{table: "host_samples", timestamp: "sampled_at"},
@@ -204,7 +210,6 @@ func (s *MaintenanceStore) Run(ctx context.Context, policy model.MaintenancePoli
 			{table: "redis_metric_buckets", timestamp: "bucket_start"},
 			{table: "log_volume_buckets", timestamp: "bucket_start"},
 			{table: "performance_hourly_rollups", timestamp: "bucket_start"},
-			{table: containerEventsTable, timestamp: containerEventsTimestamp},
 			{table: "performance_ingest_batches", timestamp: "bucket_start"},
 		}},
 		{name: "issues", limit: policy.IssueMaxBytes, targets: []retentionTarget{
@@ -218,7 +223,6 @@ func (s *MaintenanceStore) Run(ctx context.Context, policy model.MaintenancePoli
 		}},
 		{name: "security", limit: model.DefaultSecurityClassMaxBytes, targets: []retentionTarget{
 			{table: "security_observations", timestamp: "observed_at"},
-			{table: containerEventsTable, timestamp: containerEventsTimestamp},
 			{table: "security_findings", timestamp: "resolved_at", predicate: "status = 'resolved'"},
 			{table: "container_instances", key: "rowid", timestamp: "last_seen_at", predicate: "current = 0 AND present = 0 AND NOT EXISTS (SELECT 1 FROM security_findings sf WHERE sf.container_id = container_instances.container_id AND sf.status IN ('open','acknowledged','suppressed'))"},
 		}},
@@ -228,13 +232,23 @@ func (s *MaintenanceStore) Run(ctx context.Context, policy model.MaintenancePoli
 	if err := s.applyBudgetRetention(ctx, pass, &result); err != nil {
 		return result, err
 	}
-	if result.DeletedRows > 0 {
-		classBytes, err = s.classBytes(ctx)
-		if err != nil {
+	// Only budget deletions can invalidate the post-age measurements.
+	if len(classBytes) < len(classes) {
+		if err := s.measureClasses(ctx, classBytes); err != nil {
 			return result, err
 		}
 	}
-	result.ClassBytes = classBytes
+	// Shared events expire by age. Count them toward both pressure signals
+	// after trimming so an exec backlog cannot evict lifecycle events,
+	// observations, findings or unrelated performance samples.
+	var eventRows int64
+	if err := s.db.read.QueryRowContext(ctx, "SELECT event_rows FROM maintenance_usage WHERE ready=1").Scan(&eventRows); err != nil {
+		return result, fmt.Errorf("reading event usage: %w", err)
+	}
+
+	classBytes["performance"] += eventRows * 128
+	classBytes["security"] += eventRows * 192
+
 	for _, class := range classes {
 		if classBytes[class.name] > class.limit {
 			result.OverBudgetClasses = append(result.OverBudgetClasses, class.name)
@@ -253,10 +267,12 @@ func (s *MaintenanceStore) Run(ctx context.Context, policy model.MaintenancePoli
 		return result, err
 	}
 
-	result.DatabaseBytes, err = s.databaseBytes(ctx)
+	databaseBytes, err := s.databaseBytes(ctx)
 	if err != nil {
 		return result, err
 	}
+
+	result.DatabaseBytes = databaseBytes
 	result.OverBudget = result.DatabaseBytes > policy.MaxBytes || len(result.OverBudgetClasses) > 0
 
 	return result, nil
@@ -353,7 +369,13 @@ func (s *MaintenanceStore) applyAgeRetention(
 			continue
 		}
 
-		deleted, err := s.deleteBefore(ctx, target, policy.Now.Add(-target.retention), policy.BatchSize)
+		limit := policy.BatchSize
+		if target.table == containerEventsTable && target.predicate != "" {
+			// Only accelerate the 24-hour expiry of routine exec events.
+			limit *= policy.CatchUpBatches
+		}
+
+		deleted, err := s.deleteBefore(ctx, target, policy.Now.Add(-target.retention), limit)
 		if err != nil {
 			return err
 		}
@@ -372,6 +394,7 @@ func (s *MaintenanceStore) applyBudgetRetention(
 	pass budgetRetentionPass,
 	result *model.MaintenanceResult,
 ) error {
+	changed := map[string]bool{}
 	for _, class := range pass.classes {
 		if pass.classBytes[class.name] <= class.limit {
 			continue
@@ -384,12 +407,16 @@ func (s *MaintenanceStore) applyBudgetRetention(
 			}
 
 			if deleted > 0 {
+				changed[class.name] = true
 				result.DeletedByTable[target.table] += deleted
 				result.DeletedRows += deleted
 			}
 		}
 	}
 
+	for name := range changed {
+		delete(pass.classBytes, name)
+	}
 	return nil
 }
 
@@ -400,6 +427,8 @@ func normalizeMaintenancePolicy(policy model.MaintenancePolicy) model.Maintenanc
 	if policy.BatchSize <= 0 || policy.BatchSize > model.MaximumMaintenanceBatch {
 		policy.BatchSize = model.MaximumMaintenanceBatch
 	}
+
+	policy.CatchUpBatches = min(max(policy.CatchUpBatches, 1), model.MaximumCatchUpBatches)
 	if policy.MaxBytes <= 0 {
 		policy.MaxBytes = model.DefaultSQLiteMaxBytes
 	}
@@ -554,11 +583,9 @@ func (s *MaintenanceStore) databaseBytes(ctx context.Context) (int64, error) {
 	return pageCount * pageSize, nil
 }
 
-func (s *MaintenanceStore) classBytes(ctx context.Context) (map[string]int64, error) {
+func (s *MaintenanceStore) measureClasses(ctx context.Context, result map[string]int64) error {
 	queries := map[string]string{
-		"logs": `SELECT
-			COALESCE((SELECT SUM(length(line)+length(container)+length(stream)+length(service_id)+length(ts)) FROM log_lines), 0) +
-			COALESCE((SELECT SUM(length(message)+length(attributes)+length(service_id)+length(ts)) FROM sdk_logs), 0)`,
+		"logs": `SELECT log_bytes FROM maintenance_usage WHERE ready=1`,
 		"performance": `SELECT
 			(SELECT COUNT(*) * 128 FROM metrics) +
 			(SELECT COUNT(*) * 96 FROM host_samples) +
@@ -569,7 +596,6 @@ func (s *MaintenanceStore) classBytes(ctx context.Context) (map[string]int64, er
 			(SELECT COUNT(*) * 96 FROM redis_metric_buckets) +
 			(SELECT COUNT(*) * 80 FROM log_volume_buckets) +
 			(SELECT COUNT(*) * 256 FROM performance_hourly_rollups) +
-			(SELECT COUNT(*) * 128 FROM container_events) +
 			(SELECT COUNT(*) * 96 FROM performance_ingest_batches)`,
 		"issues": `SELECT
 			COALESCE((SELECT SUM(length(type)+length(message)+length(stack)+length(breadcrumbs)+length(service_id)) FROM occurrences), 0) +
@@ -582,18 +608,19 @@ func (s *MaintenanceStore) classBytes(ctx context.Context) (map[string]int64, er
 		"security": `SELECT
 			COALESCE((SELECT SUM(length(container_id)+length(rule_id)+length(category)+length(severity)+length(confidence)+length(evidence_json)+length(observed_at)) FROM security_observations), 0) +
 			COALESCE((SELECT SUM(length(fingerprint)+length(container_id)+length(rule_id)+length(evidence_json)+length(opened_at)+length(last_seen_at)) FROM security_findings), 0) +
-			COALESCE((SELECT COUNT(*) * 192 FROM container_events), 0) +
 			COALESCE((SELECT SUM(length(container_id)+length(name)+length(image)+length(image_id)+length(status)+length(inspection_json)+length(last_seen_at)) FROM container_instances), 0)`,
 	}
 
-	result := make(map[string]int64, len(queries))
 	for name, query := range queries {
+		if _, measured := result[name]; measured {
+			continue
+		}
 		var bytes int64
 		if err := s.db.read.QueryRowContext(ctx, query).Scan(&bytes); err != nil {
-			return nil, fmt.Errorf("measuring %s storage class: %w", name, err)
+			return fmt.Errorf("measuring %s storage class: %w", name, err)
 		}
 		result[name] = bytes
 	}
 
-	return result, nil
+	return nil
 }

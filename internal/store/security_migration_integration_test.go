@@ -5,9 +5,10 @@ package store
 import (
 	"context"
 	"crypto/sha256"
-	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -67,8 +68,10 @@ func TestContainerSecurityMigrationRehearsalOnBackupCopy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fmt.Sprint(applied) != "[0019 0020]" {
-		t.Fatalf("applied migrations = %v, want [0019 0020]", applied)
+
+	want := strings.Fields("0019 0020 0021 0022 0023 0024 0025 0026 0027 0028 0029 0030 0031 0032 0033 0034 0035")
+	if !slices.Equal(applied, want) {
+		t.Fatalf("applied migrations = %v, want %v", applied, want)
 	}
 	assertMigrationEvidence(t, migrated, ctx)
 	activation, err := NewSecurityStore(migrated).Activation(ctx)
@@ -95,7 +98,8 @@ func TestContainerSecurityMigrationRehearsalOnBackupCopy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fmt.Sprint(pending) != "[0019 0020]" {
+
+	if !slices.Equal(pending, want) {
 		t.Fatalf("rollback backup pending = %v, want untouched pre-0019 state", pending)
 	}
 	t.Log("migration rehearsal PASS: online backup untouched; copy applied 0019/0020 in shadow mode; fleet, performance, and deploy evidence preserved")

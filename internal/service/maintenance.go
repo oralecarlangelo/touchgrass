@@ -159,18 +159,25 @@ func (m *Maintenance) runOnce(ctx context.Context) {
 	now := m.clock.Now().UTC()
 	policy := m.policy
 	policy.Now = now
-	result, err := m.store.Run(ctx, policy)
 
 	m.mu.Lock()
 	m.status.LastRunAt = now
+	m.mu.Unlock()
+
+	result, err := m.store.Run(ctx, policy)
+	completed := m.clock.Now().UTC()
+	durationMS := completed.Sub(now).Milliseconds()
+
+	m.mu.Lock()
 	if err != nil {
 		m.status.LastError = err.Error()
 		m.mu.Unlock()
-		m.logger.Warn("sqlite maintenance failed", "error", err)
+		m.logger.Warn("sqlite maintenance failed", "error", err, "duration_ms", durationMS)
 
 		return
 	}
-	m.status.LastSuccessAt = now
+
+	m.status.LastSuccessAt = completed
 	m.status.LastError = ""
 	m.status.LastResult = result
 	// A successful sweep used to log nothing, so retention was unfalsifiable from
@@ -179,6 +186,9 @@ func (m *Maintenance) runOnce(ctx context.Context) {
 	// growing past its window. One line per sweep makes "did retention run, and
 	// what did it delete" answerable from the journal.
 	m.logger.Info("sqlite maintenance swept",
+		"duration_ms", durationMS,
+		"class_bytes", result.ClassBytes,
+		"over_budget_classes", result.OverBudgetClasses,
 		"deleted_rows", result.DeletedRows,
 		"deleted_by_table", result.DeletedByTable,
 		"database_bytes", result.DatabaseBytes,
@@ -278,7 +288,17 @@ func (m *Maintenance) Status() model.MaintenanceStatus {
 	status := m.status
 	m.mu.RUnlock()
 
-	status.Stale = status.LastSuccessAt.IsZero() || m.clock.Now().Sub(status.LastSuccessAt) > 2*m.interval
+	// Give an on-time sweep its own bounded window. Beginning a late retry
+	// cannot clear a stale result or an error before a successful completion.
+	freshSince := status.LastSuccessAt
+	isRunning := status.LastRunAt.After(freshSince) && status.LastError == ""
+
+	isOnTime := freshSince.IsZero() || status.LastRunAt.Sub(freshSince) <= 2*m.interval
+	if isRunning && isOnTime {
+		freshSince = status.LastRunAt
+	}
+
+	status.Stale = freshSince.IsZero() || m.clock.Now().Sub(freshSince) > 2*m.interval
 
 	return status
 }

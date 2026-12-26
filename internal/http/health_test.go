@@ -71,8 +71,7 @@ func TestHealthReportsReadiness(t *testing.T) {
 			wantNoCheck: true,
 		},
 		{
-			// The first sweep is up to one interval after start-up; a fresh install
-			// must not fail the installer's probe.
+			// A fresh install must pass before maintenance starts.
 			name:       "no sweep yet",
 			reporter:   stubMaintenance{status: model.MaintenanceStatus{Stale: true}},
 			wantCode:   nethttp.StatusOK,
@@ -172,6 +171,37 @@ func TestHealthReportsReadiness(t *testing.T) {
 	}
 }
 
+func TestHealthFirstSweep(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name   string
+		stale  bool
+		code   int
+		check  string
+		detail string
+	}{
+		{name: "in progress", code: nethttp.StatusOK, check: checkPass, detail: "first sweep in progress"},
+		{name: "stalled", stale: true, code: nethttp.StatusServiceUnavailable, check: checkFail, detail: "first sweep started"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			reporter := stubMaintenance{status: model.MaintenanceStatus{LastRunAt: time.Now().UTC(), Stale: tt.stale}}
+
+			code, payload := getHealth(t, healthServer(reporter))
+			if code != tt.code || len(payload.Checks) != 1 {
+				t.Fatalf("first sweep = %d %+v, want %d with one check", code, payload, tt.code)
+			}
+
+			check := payload.Checks[0]
+			if check.Status != tt.check || !strings.Contains(check.Detail, tt.detail) {
+				t.Errorf("check = %+v, want %s with %q", check, tt.check, tt.detail)
+			}
+		})
+	}
+}
+
 func TestHealthReportsClassBudget(t *testing.T) {
 	t.Parallel()
 
@@ -184,10 +214,14 @@ func TestHealthReportsClassBudget(t *testing.T) {
 			OverBudgetClasses: []string{"logs"},
 		},
 	}}
-	_, payload := getHealth(t, healthServer(reporter))
+	code, payload := getHealth(t, healthServer(reporter))
 
 	if len(payload.Checks) != 1 {
 		t.Fatalf("checks = %v, want exactly one", payload.Checks)
+	}
+
+	if code != nethttp.StatusOK || payload.Status != healthOK || payload.Checks[0].Status != checkWarn {
+		t.Fatalf("over-budget health = %d %+v, want a warning", code, payload)
 	}
 
 	if detail := payload.Checks[0].Detail; detail != "storage classes over budget: logs" {

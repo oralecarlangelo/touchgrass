@@ -201,6 +201,28 @@ SQLite file (`touchgrass.db`, volume-mounted). Schema areas:
   total SQLite budget plus per-class byte ceilings are enforced. Mandatory
   (BRD NFR-2), tested with a volume soak and online backup/recovery checks.
 
+### Maintenance under load
+
+The first sweep after migration 0035 counts existing log charges and container
+events in a single read snapshot. Triggers maintain deltas during that read
+and update totals in the same transaction as each subsequent change. The
+baseline applies once, even after interruption. Log charges use the existing
+SQLite text-length estimate. File size is reported separately.
+
+Each scheduled sweep can process up to eight batches of 1,000 over-budget
+logs and eight batches of 1,000 expired routine container exec events. Logs
+and SDK logs share an oldest-first queue. Routine exec events expire after
+24 hours. Other events keep their configured lifetime. Both performance
+and security totals include shared events, but their contribution alone
+cannot trigger eviction of unrelated records. Pressure remains visible
+while age-based cleanup catches up. Audit records and unresolved findings
+stay out of the deletion targets.
+
+The journal reports sweep duration, class estimates and remaining pressure.
+Health measures freshness from successful completion. A sweep that starts
+on time has up to two maintenance intervals to finish. A late or failed
+retry cannot clear a stale result simply by starting.
+
 ### SQLite write model
 
 SQLite allows one writer at a time. `internal/store` makes that explicit

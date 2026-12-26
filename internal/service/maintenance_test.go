@@ -1,7 +1,9 @@
 package service
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -15,9 +17,10 @@ import (
 )
 
 type maintenanceStoreStub struct {
-	mu      sync.Mutex
-	results []error
-	calls   chan struct{}
+	mu        sync.Mutex
+	results   []error
+	calls     chan struct{}
+	duringRun func()
 }
 
 func (s *maintenanceStoreStub) Run(_ context.Context, policy model.MaintenancePolicy) (model.MaintenanceResult, error) {
@@ -31,6 +34,10 @@ func (s *maintenanceStoreStub) Run(_ context.Context, policy model.MaintenancePo
 	}
 	if s.calls != nil {
 		s.calls <- struct{}{}
+	}
+
+	if s.duringRun != nil {
+		s.duringRun()
 	}
 
 	return model.MaintenanceResult{RanAt: policy.Now}, err
@@ -77,7 +84,10 @@ func (c *maintenanceClockStub) advance(duration time.Duration) {
 	c.now = c.now.Add(duration)
 	now := c.now
 	c.mu.Unlock()
-	c.ticks <- now
+
+	if c.ticks != nil {
+		c.ticks <- now
+	}
 }
 
 func TestMaintenanceRejectsUnsafeBackupPath(t *testing.T) {
@@ -118,6 +128,94 @@ func TestMaintenanceStatusStale(t *testing.T) {
 	clock.mu.Unlock()
 	if status := maintenance.Status(); !status.Stale {
 		t.Fatalf("late Status().Stale = false, want true")
+	}
+}
+
+func TestMaintenanceSweepFreshness(t *testing.T) {
+	t.Parallel()
+
+	const interval = 5 * time.Minute
+
+	start := time.Date(2026, 12, 1, 1, 0, 0, 0, time.UTC)
+	clock := &maintenanceClockStub{now: start}
+	store := &maintenanceStoreStub{}
+	m := NewMaintenance(MaintenanceConfig{
+		Store: store, Backupper: &backupStub{}, Clock: clock,
+		Interval: interval, BackupDir: t.TempDir(), Logger: slog.New(slog.DiscardHandler),
+	})
+	store.duringRun = func() {
+		clock.advance(8 * time.Minute)
+
+		if status := m.Status(); status.Stale || !status.LastRunAt.Equal(start) || !status.LastSuccessAt.IsZero() {
+			t.Errorf("initial sweep status = %+v", status)
+		}
+
+		clock.advance(3 * time.Minute)
+
+		if !m.Status().Stale {
+			t.Error("first sweep still healthy after two intervals")
+		}
+	}
+
+	m.runOnce(t.Context())
+
+	completed := clock.Now()
+	if status := m.Status(); status.Stale || !status.LastRunAt.Equal(start) || !status.LastSuccessAt.Equal(completed) {
+		t.Errorf("completed sweep status = %+v", status)
+	}
+
+	clock.advance(interval)
+
+	store.duringRun = func() {
+		clock.advance(8 * time.Minute)
+
+		if status := m.Status(); status.Stale || !status.LastSuccessAt.Equal(completed) {
+			t.Errorf("scheduled sweep status = %+v", status)
+		}
+
+		clock.advance(3 * time.Minute)
+
+		if !m.Status().Stale {
+			t.Error("scheduled sweep still healthy after two intervals")
+		}
+	}
+
+	m.runOnce(t.Context())
+
+	clock.advance(3 * interval)
+
+	store.duringRun = func() {
+		if !m.Status().Stale {
+			t.Error("a late start hid a stale sweep before recovery")
+		}
+	}
+
+	m.runOnce(t.Context())
+
+	if m.Status().Stale {
+		t.Error("completed retry should be fresh")
+	}
+}
+
+func TestMaintenanceLogsSweepDuration(t *testing.T) {
+	t.Parallel()
+
+	var buf bytes.Buffer
+
+	clock := &maintenanceClockStub{now: time.Now()}
+	m := NewMaintenance(MaintenanceConfig{
+		Store:     &maintenanceStoreStub{duringRun: func() { clock.advance(7 * time.Second) }},
+		Backupper: &backupStub{}, Clock: clock, BackupDir: t.TempDir(), Logger: slog.New(slog.NewJSONHandler(&buf, nil)),
+	})
+	m.runOnce(t.Context())
+
+	var record map[string]json.RawMessage
+	if err := json.Unmarshal(buf.Bytes(), &record); err != nil {
+		t.Fatal(err)
+	}
+
+	if string(record["duration_ms"]) != "7000" || record["class_bytes"] == nil || record["over_budget_classes"] == nil {
+		t.Fatalf("unexpected sweep fields: %s", buf.String())
 	}
 }
 

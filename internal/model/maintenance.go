@@ -11,6 +11,7 @@ const (
 	DefaultSecurityClassMaxBytes       int64 = 64 << 20
 	MaximumSecurityEvidenceBytes             = 32 << 10
 	MaximumMaintenanceBatch                  = 1000
+	MaximumCatchUpBatches                    = 8
 )
 
 // CollectorCursor is durable progress and health for one native source.
@@ -30,8 +31,10 @@ type CollectorCursor struct {
 
 // MaintenancePolicy bounds one SQLite maintenance pass.
 type MaintenancePolicy struct {
-	Now                           time.Time
-	BatchSize                     int
+	Now       time.Time
+	BatchSize int
+	// CatchUpBatches bounds expired routine events and over-budget logs. Zero means one batch.
+	CatchUpBatches                int
 	MaxBytes                      int64
 	LogMaxBytes                   int64
 	PerformanceMaxBytes           int64

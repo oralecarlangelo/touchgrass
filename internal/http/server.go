@@ -277,11 +277,9 @@ func (s *Server) handleHealth(w nethttp.ResponseWriter, _ *nethttp.Request) {
 // anything" — which a read probe cannot, because a write-locked database still
 // serves every read, as it did for those sixteen days.
 //
-// A sweep that has not run yet PASSES: the first one is up to one maintenance
-// interval after start-up, and a fresh install must not answer 503 to the
-// installer's probe. A storage-budget overrun WARNS rather than fails — it
-// already logs its own warning and the instance stays usable, so 503 keeps its
-// single meaning of "do not trust what this instance records".
+// Allow a fresh installation to start its first sweep. A stalled first
+// sweep fails readiness just like a stalled later sweep. A storage-budget
+// overrun alone is a warning while the instance can still record data.
 func (s *Server) maintenanceCheck() (healthCheck, bool) {
 	if s.maintenance == nil {
 		return healthCheck{}, false
@@ -294,8 +292,13 @@ func (s *Server) maintenanceCheck() (healthCheck, bool) {
 	case status.LastError != "":
 		check.Status = checkFail
 		check.Detail = status.LastError
-	case status.LastSuccessAt.IsZero():
+	case status.LastSuccessAt.IsZero() && status.LastRunAt.IsZero():
 		check.Detail = "no sweep yet"
+	case status.LastSuccessAt.IsZero() && status.Stale:
+		check.Status = checkFail
+		check.Detail = "first sweep started " + status.LastRunAt.UTC().Format(time.RFC3339)
+	case status.LastSuccessAt.IsZero():
+		check.Detail = "first sweep in progress"
 	case status.Stale:
 		check.Status = checkFail
 		check.Detail = "last successful sweep " + status.LastSuccessAt.UTC().Format(time.RFC3339)

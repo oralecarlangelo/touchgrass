@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -230,8 +231,8 @@ func TestContainerMetricsMigrationLeavesExistingSampleTimeUnknown(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	if len(applied) != 3 || applied[0] != "0032" || applied[1] != "0033" || applied[2] != "0034" {
-		t.Fatalf("applied migrations = %v, want [0032 0033 0034]", applied)
+	if !slices.Equal(applied, []string{"0032", "0033", "0034", "0035"}) {
+		t.Fatalf("applied migrations = %v, want [0032 0033 0034 0035]", applied)
 	}
 
 	legacy, err := NewContainerStore(db).Get(ctx, "api-old")

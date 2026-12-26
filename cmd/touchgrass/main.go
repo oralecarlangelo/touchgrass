@@ -608,6 +608,7 @@ func newMaintenance(db *store.DB, cfg config.Config, logger *slog.Logger) *servi
 		Interval: cfg.MaintenanceInterval, BackupDir: cfg.SQLiteBackupDir, BackupKeep: cfg.SQLiteBackupKeep,
 		Policy: model.MaintenancePolicy{
 			BatchSize: model.MaximumMaintenanceBatch, MaxBytes: cfg.SQLiteMaxBytes,
+			CatchUpBatches:         model.MaximumCatchUpBatches,
 			RetentionMetrics:       cfg.RetentionMetrics,
 			RetentionNotifications: cfg.RetentionNotifications,
 			RetentionDeploys:       cfg.RetentionDeploys, RetentionErrors: cfg.RetentionErrors,

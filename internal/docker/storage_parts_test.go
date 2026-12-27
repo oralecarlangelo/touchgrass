@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/docker/docker/api/types"
@@ -269,4 +270,61 @@ func checkPendingVolumes(t *testing.T, partial model.StorageUsage) {
 		partial.Cleanup == nil || partial.Cleanup.CacheBudgetBytes != 123 {
 		t.Errorf("partial = %+v", partial)
 	}
+}
+
+func TestStorageVolumeCooldown(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		api := &fakeDiskUsage{block: map[types.DiskUsageObject]bool{types.VolumeObject: true}}
+		client := &Client{storageGuard: newRequestGuard(requestGuardConfig{MaxConcurrent: 1})}
+		client.SetCacheBudget(123)
+
+		previews := 0
+		publish := func(model.StorageUsage) { previews++ }
+		missing := []string{StoragePartVolumes}
+		_, err := client.collectStorageParts(t.Context(), api, volumeTimeout, publish)
+		checkStoragePartErrors(t, err, missing, StorageErrorTimeout)
+
+		api.block = nil
+		api.calls = nil
+
+		time.Sleep(30*time.Minute - time.Second)
+
+		skipped, err := client.collectStorageParts(t.Context(), api, volumeTimeout, publish)
+		checkStoragePartErrors(t, err, missing, StorageErrorTimeout)
+		checkPendingVolumes(t, skipped)
+
+		if previews != 1 || !slices.Equal(api.calls, []types.DiskUsageObject{types.ImageObject, types.BuildCacheObject, types.ContainerObject}) {
+			t.Fatalf("cooldown previews = %d, calls = %v", previews, api.calls)
+		}
+
+		time.Sleep(time.Second)
+
+		final, err := client.collectStorageParts(t.Context(), api, volumeTimeout, publish)
+		if err != nil || len(final.Missing) != 0 || len(final.Entries) != 3 || previews != 2 {
+			t.Fatalf("retry = %+v, err = %v, previews = %d", final, err, previews)
+		}
+	})
+}
+
+func TestStorageParentDeadlineDoesNotDelayVolumeRetry(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		api := &fakeDiskUsage{block: map[types.DiskUsageObject]bool{types.VolumeObject: true}}
+		client := &Client{storageGuard: newRequestGuard(requestGuardConfig{MaxConcurrent: 1})}
+
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+
+		_, err := client.collectStorageParts(ctx, api, volumeTimeout, nil)
+		checkStoragePartErrors(t, err, []string{StoragePartVolumes}, StorageErrorTimeout)
+
+		api.block = nil
+
+		if _, err := client.collectStorageParts(t.Context(), api, volumeTimeout, nil); err != nil {
+			t.Fatalf("parent deadline delayed next scan: %v", err)
+		}
+	})
 }

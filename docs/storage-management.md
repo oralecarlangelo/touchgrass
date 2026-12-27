@@ -30,7 +30,7 @@ The dashboard shows local raw and archived counts, bytes and the newest snapshot
 
 ## Disk accounting and cleanup
 
-`GET /api/storage/usage` requires `host.read` and fleet scope. It reads a cached background snapshot. The collector waits at least five minutes between scans. Images, build cache and containers each have a 50-second deadline. The volume scan runs last and has up to four minutes. Scans never overlap.
+`GET /api/storage/usage` requires `host.read` and fleet scope. It reads a cached background snapshot. The collector waits at least five minutes between scans. Images, build cache and containers each have a 50-second deadline. The volume scan runs last and has up to four minutes. Scans never overlap. After a volume timeout, the running collector waits at least 30 minutes before retrying volumes. Other measurements continue on schedule. During that wait the report still lists `volumes` as missing and shows the timeout.
 
 On a cold start, the dashboard can show writable layers and independent cleanup estimates while volumes are still being measured. A fresh report with only `volumes` in `missing` excludes volumes from the project breakdown. An empty error category means the scan is in progress. A timeout leaves these partial figures available. Stale data or any other missing measurement hides the cleanup preview. Refresh the report after the scan completes to see combined sizes.
 

@@ -34,6 +34,7 @@ const (
 const (
 	StoragePartTimeout       = 50 * time.Second
 	volumeTimeout            = 4 * time.Minute
+	volumeRetryDelay         = 30 * time.Minute
 	StorageCollectionTimeout = 3*StoragePartTimeout + volumeTimeout
 )
 
@@ -127,25 +128,50 @@ func (c *Client) storageSummary(usage types.DiskUsage) model.StorageUsage {
 	return result
 }
 
+// queryStoragePart skips a costly volume walk after a daemon timeout. A
+// skipped request never consumes a guard permit or counts as another failure.
+func (c *Client) queryStoragePart(ctx context.Context, api diskUsageAPI, part storagePart, limit time.Duration, beforeVolume func()) (types.DiskUsage, error) {
+	if err := ctx.Err(); err != nil {
+		return types.DiskUsage{}, err
+	}
+
+	if part.object == types.VolumeObject {
+		if retryAt := c.volumeRetryAt.Load(); retryAt != nil && time.Now().Before(*retryAt) {
+			return types.DiskUsage{}, fmt.Errorf("volume scan deferred after prior timeout: %w", context.DeadlineExceeded)
+		}
+
+		beforeVolume()
+	}
+
+	return guardedCall(ctx, c.storageGuard, min(limit, part.timeout), func(callCtx context.Context) (types.DiskUsage, error) {
+		usage, err := api.DiskUsage(callCtx, types.DiskUsageOptions{Types: []types.DiskUsageObject{part.object}})
+		if part.object == types.VolumeObject && errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+			retryAt := time.Now().Add(volumeRetryDelay)
+			c.volumeRetryAt.Store(&retryAt)
+		}
+
+		return usage, err
+	})
+}
+
 func (c *Client) collectStorageParts(ctx context.Context, api diskUsageAPI, limit time.Duration, publish func(model.StorageUsage)) (model.StorageUsage, error) {
 	var failures []StoragePartError
 
 	combined := types.DiskUsage{LayersSize: -1}
 	missing := []string{}
 
-	for _, part := range storageParts {
-		if part.object == types.VolumeObject && len(failures) == 0 && publish != nil && ctx.Err() == nil {
+	beforeVolume := func() {
+		if len(failures) == 0 && publish != nil {
 			partial := c.storageSummary(combined)
 			partial.Missing = []string{StoragePartVolumes}
 			publish(partial)
 		}
+	}
 
+	for _, part := range storageParts {
 		started := time.Now()
 
-		usage, err := guardedCall(ctx, c.storageGuard, min(limit, part.timeout),
-			func(callCtx context.Context) (types.DiskUsage, error) {
-				return api.DiskUsage(callCtx, types.DiskUsageOptions{Types: []types.DiskUsageObject{part.object}})
-			})
+		usage, err := c.queryStoragePart(ctx, api, part, limit, beforeVolume)
 		if err != nil {
 			failures = append(failures, StoragePartError{Part: part.name, Duration: time.Since(started), Err: err})
 			missing = append(missing, part.name)

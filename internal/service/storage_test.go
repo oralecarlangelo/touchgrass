@@ -210,3 +210,36 @@ func TestApplyStorageKeepsPartialResults(t *testing.T) {
 		})
 	}
 }
+
+func TestStoragePreviewRequiresCompleteSnapshot(t *testing.T) {
+	t.Parallel()
+
+	now := time.Now()
+	system := testSystem(t, stubDaemonQuerier{})
+	system.storage = model.StorageUsage{
+		Freshness:    model.CollectionFreshness{ObservedAt: &now, Complete: true},
+		Applications: []model.ApplicationStorage{{Name: "preview-project"}},
+		Cleanup:      &model.CleanupPreview{ProtectedImages: 3},
+	}
+
+	view := readStorageSnapshot(t, system)
+	view.Applications[0].Name = "changed"
+	view.Cleanup.ProtectedImages = 0
+
+	if got := readStorageSnapshot(t, system); got.Applications[0].Name != "preview-project" || got.Cleanup.ProtectedImages != 3 {
+		t.Fatal("caller changed cached storage")
+	}
+
+	system.storage.Missing = []string{"images"}
+
+	if got := readStorageSnapshot(t, system); got.Cleanup != nil || len(got.Applications) > 0 {
+		t.Fatal("partial snapshot exposed estimates")
+	}
+
+	system.storage.Missing = nil
+	system.storage.Freshness.Stale = true
+
+	if got := readStorageSnapshot(t, system); got.Cleanup != nil || len(got.Applications) > 0 {
+		t.Fatal("stale snapshot exposed estimates")
+	}
+}

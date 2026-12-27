@@ -7,8 +7,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -53,6 +51,8 @@ type MaintenanceConfig struct {
 	BackupInterval time.Duration
 	BackupDir      string
 	BackupKeep     int
+	BackupCompress bool
+	DatabasePath   string
 	Clock          MaintenanceClock
 	Logger         *slog.Logger
 }
@@ -66,6 +66,9 @@ type Maintenance struct {
 	backupInterval time.Duration
 	backupDir      string
 	backupKeep     int
+	backupCompress bool
+	databasePath   string
+	inventory      model.BackupStorage
 	clock          MaintenanceClock
 	logger         *slog.Logger
 
@@ -98,41 +101,15 @@ func NewMaintenance(cfg MaintenanceConfig) *Maintenance {
 		backupKeep = defaultSQLiteBackupKeep
 	}
 
-	return &Maintenance{
+	m := &Maintenance{
 		store: cfg.Store, backupper: cfg.Backupper, policy: cfg.Policy,
 		interval: interval, backupInterval: backupInterval,
 		backupDir: cfg.BackupDir, backupKeep: backupKeep, clock: clock, logger: logger,
-		lastBackupAt: latestSQLiteBackupAt(cfg.BackupDir),
+		backupCompress: cfg.BackupCompress, databasePath: cfg.DatabasePath,
 	}
-}
+	m.lastBackupAt = m.refreshBackupStorage()
 
-func latestSQLiteBackupAt(dir string) time.Time {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return time.Time{}
-	}
-
-	var latest time.Time
-
-	for _, entry := range entries {
-		if !entry.Type().IsRegular() {
-			continue
-		}
-
-		name := entry.Name()
-		stamp := strings.TrimSuffix(strings.TrimPrefix(name, "touchgrass-"), ".db")
-
-		if !strings.HasPrefix(name, "touchgrass-") || !strings.HasSuffix(name, ".db") {
-			continue
-		}
-
-		createdAt, err := time.Parse(sqliteBackupTimeLayout, stamp)
-		if err == nil && createdAt.After(latest) {
-			latest = createdAt
-		}
-	}
-
-	return latest
+	return m
 }
 
 // Run performs an immediate pass and repeats until cancellation. A failed pass
@@ -156,6 +133,8 @@ func (m *Maintenance) Run(ctx context.Context) {
 }
 
 func (m *Maintenance) runOnce(ctx context.Context) {
+	defer m.refreshBackupStorage()
+
 	now := m.clock.Now().UTC()
 	policy := m.policy
 	policy.Now = now
@@ -210,52 +189,25 @@ func (m *Maintenance) runOnce(ctx context.Context) {
 			return
 		}
 
-		if err := m.pruneBackups(); err != nil {
-			m.mu.Lock()
-			m.status.LastError = err.Error()
-			m.mu.Unlock()
-			m.logger.Warn("sqlite backup retention failed", "error", err)
-
-			return
-		}
-
+		// Retention may fail independently. Mark the snapshot complete so
+		// a full disk or busy archive never triggers a new backup every sweep.
 		m.mu.Lock()
 		m.lastBackupAt = now
 		m.mu.Unlock()
 	}
 
+	if backupDue || m.backupCompress {
+		if err := m.retainBackups(ctx, now); err != nil {
+			m.mu.Lock()
+			m.status.LastError = err.Error()
+			m.mu.Unlock()
+			m.logger.Warn("sqlite backup retention failed", "error", err)
+		}
+	}
+
 	if result.OverBudget {
 		m.logger.Warn("sqlite storage budget exceeded", "bytes", result.DatabaseBytes, "max_bytes", result.MaxBytes)
 	}
-}
-
-func (m *Maintenance) pruneBackups() error {
-	entries, err := os.ReadDir(m.backupDir)
-	if err != nil {
-		return fmt.Errorf("reading sqlite backup directory: %w", err)
-	}
-
-	names := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		name := entry.Name()
-
-		stamp := strings.TrimSuffix(strings.TrimPrefix(name, "touchgrass-"), ".db")
-		if entry.Type().IsRegular() && strings.HasPrefix(name, "touchgrass-") && strings.HasSuffix(name, ".db") {
-			if _, err := time.Parse(sqliteBackupTimeLayout, stamp); err == nil {
-				names = append(names, name)
-			}
-		}
-	}
-
-	sort.Strings(names)
-
-	for _, name := range names[:max(0, len(names)-m.backupKeep)] {
-		if err := os.Remove(filepath.Join(m.backupDir, name)); err != nil {
-			return fmt.Errorf("removing expired sqlite backup %q: %w", name, err)
-		}
-	}
-
-	return nil
 }
 
 // Backup validates destination confinement before writing a snapshot.

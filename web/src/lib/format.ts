@@ -1,4 +1,12 @@
 export function formatBytes(bytes: number): string {
+  return scaledBytes(bytes, ['KB', 'MB', 'GB', 'TB']);
+}
+
+export function formatBinaryBytes(bytes: number): string {
+  return scaledBytes(bytes, ['KiB', 'MiB', 'GiB', 'TiB']);
+}
+
+function scaledBytes(bytes: number, units: string[]): string {
   if (!Number.isFinite(bytes) || bytes < 0) {
     return 'n/a';
   }
@@ -7,7 +15,6 @@ export function formatBytes(bytes: number): string {
     return `${bytes} B`;
   }
 
-  const units = ['KB', 'MB', 'GB', 'TB'];
   let value = bytes / 1024;
   let unit = 0;
 

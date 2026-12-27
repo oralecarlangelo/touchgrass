@@ -36,7 +36,7 @@ func TestHandleDockerImages(t *testing.T) {
 func TestHandlePruneImages(t *testing.T) {
 	t.Parallel()
 
-	server, _ := fullTestServer(t)
+	server, db := fullTestServer(t)
 
 	status, body := doRequest(t, server, nethttp.MethodPost, "/api/docker/images/prune", "")
 	if status != nethttp.StatusOK {
@@ -52,6 +52,30 @@ func TestHandlePruneImages(t *testing.T) {
 	if got.Deleted != 1 || got.ReclaimedBytes != 42 {
 		t.Errorf("prune = %+v, want 1/42", got)
 	}
+
+	entries, err := store.NewAuditStore(db).List(t.Context(), "", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, entry := range entries {
+		if entry.Action != model.AuditImageAction {
+			continue
+		}
+
+		var detail imageAuditDetail
+		if err := json.Unmarshal([]byte(entry.Detail), &detail); err != nil {
+			t.Fatal(err)
+		}
+
+		if entry.Result != model.AuditSuccess || detail.Action != imageActionPrune || detail.Prune == nil || *detail.Prune != got {
+			t.Fatalf("unexpected prune audit: %+v", entry)
+		}
+
+		return
+	}
+
+	t.Fatal("missing prune audit")
 }
 
 func TestHandleSystem(t *testing.T) {

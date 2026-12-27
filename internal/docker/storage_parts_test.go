@@ -10,6 +10,7 @@ import (
 	"github.com/docker/docker/api/types"
 	"github.com/docker/docker/api/types/build"
 	"github.com/docker/docker/api/types/container"
+	"github.com/docker/docker/api/types/image"
 	"github.com/docker/docker/api/types/volume"
 )
 
@@ -40,9 +41,14 @@ func (f *fakeDiskUsage) DiskUsage(ctx context.Context, options types.DiskUsageOp
 
 	switch object {
 	case types.ImageObject:
-		return types.DiskUsage{LayersSize: 500}, nil
+		return types.DiskUsage{
+			LayersSize: 500,
+			Images:     []*image.Summary{{ID: "id", Size: 50, SharedSize: 10}},
+		}, nil
 	case types.ContainerObject:
-		return types.DiskUsage{Containers: []*container.Summary{{ID: "web", SizeRw: 10}}}, nil
+		return types.DiskUsage{Containers: []*container.Summary{{
+			ID: "web", SizeRw: 10, Labels: map[string]string{LabelComposeProject: "orchard"},
+		}}}, nil
 	case types.VolumeObject:
 		return types.DiskUsage{Volumes: []*volume.Volume{{Name: "data", UsageData: &volume.UsageData{Size: 90, RefCount: 1}}}}, nil
 	case types.BuildCacheObject:
@@ -110,6 +116,18 @@ func TestCollectStorageParts(t *testing.T) {
 			}
 
 			checkStoragePartErrors(t, err, tt.wantMissing, tt.wantCategory)
+
+			if len(tt.wantMissing) > 0 {
+				if got.Cleanup != nil || len(got.Applications) > 0 {
+					t.Fatalf("unsafe partial estimates = %+v", got)
+				}
+
+				return
+			}
+
+			if got.Cleanup == nil || got.Cleanup.DanglingBytes != 40 || len(got.Applications) != 1 {
+				t.Fatalf("missing storage estimates = %+v", got)
+			}
 		})
 	}
 }

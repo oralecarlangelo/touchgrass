@@ -96,11 +96,22 @@ type diskUsageAPI interface {
 	DiskUsage(ctx context.Context, options types.DiskUsageOptions) (types.DiskUsage, error)
 }
 
+// SetCacheBudget sets the advisory per-host budget before polling starts.
+// Nonpositive values use the default. No daemon policy is modified.
+func (c *Client) SetCacheBudget(bytes int64) {
+	c.cacheBudgetBytes = bytes
+}
+
 // StorageUsage queries the daemon one part at a time, each with its own
 // deadline, so a slow part cannot discard the parts that succeeded. Missing
 // names the parts not collected; the error is a *StorageCollectionError.
 func (c *Client) StorageUsage(ctx context.Context) (model.StorageUsage, error) {
-	return collectStorageParts(ctx, c.storageGuard, c.cli, StoragePartTimeout)
+	usage, err := collectStorageParts(ctx, c.storageGuard, c.cli, StoragePartTimeout)
+	if usage.Cleanup != nil && c.cacheBudgetBytes > 0 {
+		usage.Cleanup.CacheBudgetBytes = c.cacheBudgetBytes
+	}
+
+	return usage, err
 }
 
 func collectStorageParts(ctx context.Context, guard *requestGuard, api diskUsageAPI, timeout time.Duration) (model.StorageUsage, error) {
@@ -129,6 +140,7 @@ func collectStorageParts(ctx context.Context, guard *requestGuard, api diskUsage
 		switch part.object {
 		case types.ImageObject:
 			combined.LayersSize = usage.LayersSize
+			combined.Images = usage.Images
 			haveLayers = true
 		case types.ContainerObject:
 			combined.Containers = usage.Containers
@@ -146,6 +158,9 @@ func collectStorageParts(ctx context.Context, guard *requestGuard, api diskUsage
 
 	result.Missing = missing
 	if len(failures) > 0 {
+		result.Cleanup = nil
+		result.Applications = []model.ApplicationStorage{}
+
 		return result, &StorageCollectionError{Parts: failures}
 	}
 
@@ -167,7 +182,11 @@ func summarizeStorage(usage types.DiskUsage) model.StorageUsage {
 			continue
 		}
 
-		result.Entries = append(result.Entries, model.StorageEntry{ID: item.ID, Name: strings.Join(item.Names, ", "), Kind: "container", SizeBytes: knownSize(item.SizeRw), Status: item.State})
+		result.Entries = append(result.Entries, model.StorageEntry{
+			ID: item.ID, Name: strings.Join(item.Names, ", "), Kind: "container",
+			SizeBytes: knownSize(item.SizeRw), Status: item.State,
+			Project: boundedEventField(item.Labels[LabelComposeProject], 128),
+		})
 	}
 
 	for _, item := range usage.Volumes {
@@ -175,7 +194,10 @@ func summarizeStorage(usage types.DiskUsage) model.StorageUsage {
 			continue
 		}
 
-		entry := model.StorageEntry{ID: item.Name, Name: item.Name, Kind: "volume", Status: "references unknown"}
+		entry := model.StorageEntry{
+			ID: item.Name, Name: item.Name, Kind: "volume", Status: "references unknown",
+			Project: boundedEventField(item.Labels[LabelComposeProject], 128),
+		}
 		if item.UsageData != nil {
 			entry.SizeBytes = knownSize(item.UsageData.Size)
 			switch {
@@ -206,6 +228,8 @@ func summarizeStorage(usage types.DiskUsage) model.StorageUsage {
 		result.Entries = append(result.Entries, model.StorageEntry{ID: item.ID, Name: item.ID, Kind: "build cache", SizeBytes: knownSize(item.Size), Status: status})
 	}
 
+	result.Applications = storageByProject(result.Entries)
+	result.Cleanup = previewCleanup(usage, result.SampledAt)
 	slices.SortStableFunc(result.Entries, compareStorageEntries)
 
 	return result

@@ -26,7 +26,7 @@ func defaultTestConfig() Config {
 		BackupDir: defaultBackupDir, BackupKeep: 14, BackupInterval: 24 * time.Hour,
 		RedisContainer: "", ScriptsDir: defaultScriptsDir,
 		MaintenanceInterval: 5 * time.Minute, SQLiteMaxBytes: 4 << 30,
-		SQLiteBackupDir: defaultSQLiteBackupDir, SQLiteBackupKeep: 14,
+		SQLiteBackupDir: defaultSQLiteBackupDir, SQLiteBackupKeep: 14, BuildCacheBudgetBytes: 10 << 30,
 		RetentionPerformance: 168 * time.Hour, RetentionPerformanceHourly: 720 * time.Hour,
 		NginxTimingLog: "", PerformanceServiceID: "", PerformanceInterval: 30 * time.Second,
 		SecurityEventLog: "", SecurityEventServiceID: "", SecurityEventInterval: 5 * time.Second,
@@ -420,6 +420,9 @@ func TestLoadMaintenance(t *testing.T) {
 			sqliteMaxBytesEnvVar:             "2097152",
 			sqliteBackupDirEnvVar:            "/var/backups/touchgrass",
 			sqliteBackupKeepEnvVar:           "30",
+			sqliteBackupCompressEnvVar:       "true",
+			deployGuardEnvVar:                "true",
+			buildCacheBudgetEnvVar:           "2048",
 			retentionPerformanceEnvVar:       "24h",
 			retentionPerformanceHourlyEnvVar: "240h",
 		}
@@ -429,6 +432,7 @@ func TestLoadMaintenance(t *testing.T) {
 		}
 		if cfg.MaintenanceInterval != 2*time.Minute || cfg.SQLiteMaxBytes != 2<<20 ||
 			cfg.SQLiteBackupDir != "/var/backups/touchgrass" || cfg.SQLiteBackupKeep != 30 ||
+			!cfg.SQLiteBackupCompress || !cfg.DeployGuard || cfg.BuildCacheBudgetBytes != 2048 ||
 			cfg.RetentionPerformance != 24*time.Hour || cfg.RetentionPerformanceHourly != 240*time.Hour {
 			t.Fatalf("custom maintenance config = %+v", cfg)
 		}
@@ -442,6 +446,9 @@ func TestLoadMaintenance(t *testing.T) {
 		{name: "invalid interval", key: maintenanceIntervalEnvVar, value: "often"},
 		{name: "non-positive bytes", key: sqliteMaxBytesEnvVar, value: "0"},
 		{name: "non-positive backup keep", key: sqliteBackupKeepEnvVar, value: "0"},
+		{name: "bad compression flag", key: sqliteBackupCompressEnvVar, value: "sure"},
+		{name: "bad deploy guard flag", key: deployGuardEnvVar, value: "sometimes"},
+		{name: "zero build cache budget", key: buildCacheBudgetEnvVar, value: "0"},
 		{name: "invalid performance retention", key: retentionPerformanceEnvVar, value: "forever"},
 		{name: "non-positive hourly retention", key: retentionPerformanceHourlyEnvVar, value: "0s"},
 	} {

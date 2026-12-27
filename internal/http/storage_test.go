@@ -34,6 +34,11 @@ func TestStorageUsageEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if result.Capacity == nil || !result.Capacity.Stale || result.Capacity.Status != "unknown" ||
+		result.Admission == nil || result.Admission.Status != "unknown" || result.Cleanup != nil {
+		t.Fatalf("cold storage must not suggest readiness or cleanup: %+v", result)
+	}
+
 	if result.Entries == nil || result.ImageLayersBytes != nil {
 		t.Fatalf("uncached storage must return an available empty shape: %+v", result)
 	}

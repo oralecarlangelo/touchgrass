@@ -27,6 +27,12 @@ type storageQuerier interface {
 func (s *System) StorageUsage(context.Context) (model.StorageUsage, error) {
 	s.storageMu.RLock()
 	usage := s.storage
+	if usage.Cleanup != nil {
+		preview := *usage.Cleanup
+		usage.Cleanup = &preview
+	}
+
+	usage.Applications = append([]model.ApplicationStorage{}, usage.Applications...)
 	usage.Entries = append([]model.StorageEntry{}, usage.Entries...)
 	usage.Missing = append([]string{}, usage.Missing...)
 	maxAge := s.storageMaxAge
@@ -37,6 +43,10 @@ func (s *System) StorageUsage(context.Context) (model.StorageUsage, error) {
 		usage.Freshness.LastErrorCategory = "stale"
 	}
 
+	if usage.Freshness.Stale || !usage.Freshness.Complete || len(usage.Missing) > 0 {
+		usage.Cleanup = nil
+		usage.Applications = []model.ApplicationStorage{}
+	}
 	return usage, nil
 }
 

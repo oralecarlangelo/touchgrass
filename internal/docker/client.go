@@ -46,9 +46,10 @@ type Lister interface {
 
 // Client queries the local Docker daemon.
 type Client struct {
-	cli          *client.Client
-	guard        *requestGuard
-	storageGuard *requestGuard
+	cli              *client.Client
+	guard            *requestGuard
+	storageGuard     *requestGuard
+	cacheBudgetBytes int64
 }
 
 // New builds a Client from the standard Docker environment.

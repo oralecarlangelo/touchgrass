@@ -128,20 +128,28 @@ func (s *System) refreshStorage(ctx context.Context) {
 		s.logger.Warn("image cache refresh degraded", "error", imagesErr)
 	}
 
+	s.storageMu.RLock()
+	generation := s.imageGeneration
+	s.storageMu.RUnlock()
+
 	// Each of the four storage parts has its own daemon deadline; this outer
 	// bound only adds headroom and stays well under the 5 min refresh floor.
 	storageCtx, cancelStorage := context.WithTimeout(ctx, storageRefreshTimeout)
 	usage, storageErr := s.collectStorage(storageCtx)
 
 	cancelStorage()
-	s.applyStorage(observedAt, usage, storageErr)
+	s.applyStorage(observedAt, usage, storageErr, generation)
 }
 
-func (s *System) applyStorage(observedAt time.Time, usage model.StorageUsage, storageErr error) {
+func (s *System) applyStorage(observedAt time.Time, usage model.StorageUsage, storageErr error, generation uint64) {
 	failed := s.logStorageFailures(storageErr)
 
 	s.storageMu.Lock()
 	defer s.storageMu.Unlock()
+
+	if generation != s.imageGeneration {
+		usage.Cleanup = nil
+	}
 
 	if storageErr == nil {
 		usage.Missing = []string{}

@@ -57,7 +57,7 @@ export default function StoragePanel({ revision, onUnauthorized }: { revision: n
         <h1 className="mr-auto flex items-center gap-2 text-xl font-semibold tracking-tight">
           <HardDrive className="size-5" aria-hidden />Storage management
         </h1>
-        {usage?.admission && <Admission data={usage.admission} unavailable={stale} warning={capacity?.status === 'warning'} />}
+        {usage?.admission && <Admission data={usage.admission} unavailable={stale} capacity={capacity} />}
         <Button variant="outline" size="sm" disabled={loading} onClick={() => setRefreshAttempt(attempt => attempt + 1)}>
           <RefreshCw className={loading ? 'motion-safe:animate-spin' : ''} aria-hidden />Refresh usage
         </Button>
@@ -86,11 +86,14 @@ export default function StoragePanel({ revision, onUnauthorized }: { revision: n
   );
 }
 
-function Admission({ data, unavailable, warning }: { data: StorageAdmission; unavailable: boolean; warning: boolean }) {
-  const status = unavailable ? 'unknown' : data.status;
+function Admission({ data, unavailable, capacity }: { data: StorageAdmission; unavailable: boolean; capacity: StorageUsage['capacity'] }) {
+  // The disk sampler and admission heartbeat can straddle a threshold crossing.
+  const diskRisk = data.status === 'ready' && capacity?.status === 'blocked';
+  const warning = capacity?.status === 'warning';
+  const status = unavailable ? 'unknown' : diskRisk ? 'blocked' : data.status;
   const Icon = { ready: warning ? TriangleAlert : CircleCheck, busy: Clock3, blocked: TriangleAlert, unknown: CircleHelp }[status];
-  const reason = { disk: 'Disk', memory: 'Memory', cpu: 'CPU', active: 'Active run', unknown: '', '': '' }[data.reason];
-  const label = { ready: warning ? 'Deploy with caution' : 'Deploy ready', busy: 'Deploy busy', blocked: data.enforced ? 'Deploy blocked' : 'Deploy risk', unknown: 'Deploy unknown' }[status];
+  const reason = { disk: 'Disk', memory: 'Memory', cpu: 'CPU', active: 'Active run', unknown: '', '': '' }[diskRisk ? 'disk' : data.reason];
+  const label = { ready: warning ? 'Deploy with caution' : 'Deploy ready', busy: 'Deploy busy', blocked: data.enforced && !diskRisk ? 'Deploy blocked' : 'Deploy risk', unknown: 'Deploy unknown' }[status];
   return (
     <Badge variant={status === 'blocked' ? 'destructive' : 'outline'} title="Touchgrass deployment checks">
       <Icon aria-hidden className={status === 'ready' ? (warning ? 'text-chart-3' : 'text-chart-2') : ''} />{label}

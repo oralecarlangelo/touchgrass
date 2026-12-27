@@ -105,6 +105,15 @@ describe('storage overview', () => {
     expect(screen.queryByText(/0 B above limit/)).toBeNull();
   });
 
+  it.each([false, true])('shows disk risk if the admission heartbeat still reports ready (guard %s)', async (enforced) => {
+    respond({ ...report, admission: { ...report.admission, enforced },
+      capacity: { ...report.capacity, status: 'blocked', free_bytes: 19 * gb, hours_to_floor: null, history: [] } });
+    render(<StoragePanel revision={0} onUnauthorized={vi.fn()} />);
+    await screen.findByText('Below deploy limit');
+    expect(screen.getByText(enforced ? 'Deploy risk · Disk' : 'Deploy risk · Disk · Advisory')).toBeTruthy();
+    expect(screen.queryByText(/Deploy (?:ready|with caution|blocked)/)).toBeNull();
+  });
+
   it('retains backup data and enforced deployment blocks with Docker disabled', async () => {
     respond({ ...report, admission: { status: 'blocked', reason: 'memory', enforced: true },
       capacity: { ...report.capacity, history: [] } }, true);

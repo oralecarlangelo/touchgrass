@@ -192,7 +192,7 @@ func TestApplyStorageKeepsPartialResults(t *testing.T) {
 				system.storage = previous
 			}
 
-			system.applyStorage(time.Now().UTC(), tt.usage, tt.err)
+			system.applyStorage(time.Now().UTC(), tt.usage, tt.err, system.imageGeneration)
 			got := readStorageSnapshot(t, system)
 
 			ids := make([]string, 0, len(got.Entries))
@@ -241,5 +241,74 @@ func TestStoragePreviewRequiresCompleteSnapshot(t *testing.T) {
 
 	if got := readStorageSnapshot(t, system); got.Cleanup != nil || len(got.Applications) > 0 {
 		t.Fatal("stale snapshot exposed estimates")
+	}
+}
+
+// A callback fixes the order of scan, mutation and publish without sleeps.
+type overlappingStorageDaemon struct {
+	*fakeImageEditor
+	beforeReturn func()
+}
+
+func (d *overlappingStorageDaemon) StorageUsage(context.Context) (model.StorageUsage, error) {
+	usage := model.StorageUsage{Cleanup: &model.CleanupPreview{DanglingImages: 1}}
+
+	if d.beforeReturn != nil {
+		d.beforeReturn()
+	}
+
+	return usage, nil
+}
+
+func TestStoragePreviewInvalidatedDuringRefresh(t *testing.T) {
+	t.Parallel()
+
+	for _, action := range []string{"prune", "delete", "tag", "untag"} {
+		t.Run(action, func(t *testing.T) {
+			t.Parallel()
+
+			system, editor := newEditorSystem(t)
+			daemon := &overlappingStorageDaemon{fakeImageEditor: editor}
+			system.docker = daemon
+			ctx := t.Context()
+			system.refreshStorage(ctx)
+
+			daemon.beforeReturn = func() {
+				var err error
+
+				switch action {
+				case "prune":
+					_, err = system.PruneImages(ctx)
+				case "delete":
+					_, err = system.DeleteImage(ctx, imgFree)
+				case "tag":
+					_, err = system.TagImage(ctx, imgFree, "project:next")
+				case "untag":
+					_, err = system.UntagImage(ctx, imgFree, tagFreeV1)
+				}
+
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				if readStorageSnapshot(t, system).Cleanup != nil {
+					t.Error("image change left the previous preview visible")
+				}
+			}
+
+			system.refreshStorage(ctx)
+
+			if readStorageSnapshot(t, system).Cleanup != nil {
+				t.Error("in-flight scan restored the previous preview")
+			}
+
+			daemon.beforeReturn = nil
+
+			system.refreshStorage(ctx)
+
+			if readStorageSnapshot(t, system).Cleanup == nil {
+				t.Error("next complete scan did not restore the preview")
+			}
+		})
 	}
 }

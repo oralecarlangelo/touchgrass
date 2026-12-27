@@ -29,9 +29,13 @@ const (
 	StorageErrorCollectionFailed = "collection_failed"
 )
 
-// StoragePartTimeout bounds each per-part disk usage call, queueing included.
-// Four sequential parts stay well inside the five-minute minimum refresh.
-const StoragePartTimeout = 50 * time.Second
+// Volume walks on hosts with many mounts need a longer deadline. Queueing
+// counts toward each deadline, keeping four sequential calls below five minutes.
+const (
+	StoragePartTimeout       = 50 * time.Second
+	volumeTimeoutFactor      = 2
+	StorageCollectionTimeout = (3 + volumeTimeoutFactor) * StoragePartTimeout
+)
 
 type storagePart struct {
 	name   string
@@ -126,7 +130,12 @@ func collectStorageParts(ctx context.Context, guard *requestGuard, api diskUsage
 	for _, part := range storageParts {
 		started := time.Now()
 
-		usage, err := guardedCall(ctx, guard, timeout,
+		budget := timeout
+		if part.object == types.VolumeObject {
+			budget *= volumeTimeoutFactor
+		}
+
+		usage, err := guardedCall(ctx, guard, budget,
 			func(callCtx context.Context) (types.DiskUsage, error) {
 				return api.DiskUsage(callCtx, types.DiskUsageOptions{Types: []types.DiskUsageObject{part.object}})
 			})
@@ -158,7 +167,11 @@ func collectStorageParts(ctx context.Context, guard *requestGuard, api diskUsage
 
 	result.Missing = missing
 	if len(failures) > 0 {
-		result.Cleanup = nil
+		// Cleanup uses only current image, container and build cache records.
+		if !slices.Equal(missing, []string{StoragePartVolumes}) {
+			result.Cleanup = nil
+		}
+
 		result.Applications = []model.ApplicationStorage{}
 
 		return result, &StorageCollectionError{Parts: failures}

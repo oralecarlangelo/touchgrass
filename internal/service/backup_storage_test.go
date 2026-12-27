@@ -312,3 +312,53 @@ func TestInterruptedPublicationRetainsRaw(t *testing.T) {
 	assertContents(t, files[0]+backupChecksumSuffix, data)
 	assertContents(t, files[0]+backupArchiveSuffix, data)
 }
+
+func TestIncompleteSnapshotDoesNotAdvanceRetentionOrSchedule(t *testing.T) {
+	t.Parallel()
+
+	for _, state := range []string{"-journal", "-wal", "-shm", "zero length", "unsealed"} {
+		t.Run(state, func(t *testing.T) {
+			t.Parallel()
+
+			dir, files, _ := seedSQLiteCopies(t, 4)
+			pending := files[3]
+
+			var err error
+
+			switch state {
+			case "zero length":
+				err = os.Truncate(pending, 0)
+			case "unsealed":
+				err = os.Chmod(pending, 0o400)
+			default:
+				err = os.WriteFile(pending+state, nil, 0o600)
+			}
+
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			backupper := &backupStub{}
+			now := time.Date(2024, 1, 4, 1, 0, 0, 0, time.UTC)
+			m := NewMaintenance(MaintenanceConfig{
+				Store: &maintenanceStoreStub{}, Backupper: backupper, BackupDir: dir, BackupCompress: true,
+				Clock: &maintenanceClockStub{now: now}, Logger: slog.New(slog.DiscardHandler),
+			})
+
+			summary, latest, expired, err := m.snapshotInventory()
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if summary.RawCount != 3 || latest.Day() != 3 || !summary.LatestAt.Equal(latest) || len(expired) != 0 {
+				t.Fatalf("pending snapshot affected inventory: %+v, newest %v, expired %v", summary, latest, expired)
+			}
+
+			m.runOnce(t.Context())
+
+			if len(backupper.destinations) != 1 {
+				t.Fatal("pending snapshot suppressed a due backup")
+			}
+		})
+	}
+}

@@ -90,6 +90,31 @@ describe('storage overview', () => {
     expect(screen.getByText('22.0 GiB')).toBeTruthy();
   });
 
+  it('keeps fresh cache estimates when only volumes timed out, until a refresh fails', async () => {
+    respond({ ...report, missing: ['volumes'], freshness: { ...report.freshness, complete: false, last_error_category: 'timeout' } });
+    render(<StoragePanel revision={0} onUnauthorized={vi.fn()} />);
+    await screen.findByText('Project sizes unavailable');
+    expect(screen.getByRole('meter').getAttribute('aria-valuenow')).toBe('60');
+    expect(screen.getByText('Idle cache · 24h+ (22)')).toBeTruthy();
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({}, { status: 503 })));
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh usage' }));
+    await screen.findByText('Cleanup preview unavailable');
+    expect(screen.queryByRole('meter')).toBeNull();
+  });
+
+  it.each([
+    { missing: ['volumes'], stale: true, cleanup: report.cleanup },
+    { missing: ['volumes'], stale: false, cleanup: null },
+    { missing: ['volumes', 'images'], stale: false, cleanup: report.cleanup },
+    { missing: ['containers'], stale: false, cleanup: report.cleanup },
+  ] satisfies (Pick<StorageUsage, 'missing' | 'cleanup'> & { stale: boolean })[])('hides incomplete cache data %#', async ({ missing, stale, cleanup }) => {
+    respond({ ...report, missing, cleanup, freshness: { ...report.freshness, complete: false, stale } });
+    render(<StoragePanel revision={0} onUnauthorized={vi.fn()} />);
+    await screen.findByText('Project sizes unavailable');
+    expect(screen.getByText('Cleanup preview unavailable')).toBeTruthy();
+    expect(screen.queryByRole('meter')).toBeNull();
+  });
+
   it('does not turn a cold or partial report into free space or a cleanup estimate', async () => {
     respond({ ...report, backups: { ...report.backups, available: false }, missing: ['containers'],
       capacity: { ...report.capacity, status: 'unknown', sampled_at: null, total_bytes: null, free_bytes: null, history: [] },

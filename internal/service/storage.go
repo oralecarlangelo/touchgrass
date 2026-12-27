@@ -14,10 +14,9 @@ import (
 
 const storageCollectionFailed = "collection_failed"
 
-// storageRefreshTimeout covers four sequential parts of
-// docker.StoragePartTimeout (200 s) plus headroom; with the 5 s image list the
-// worst-case cycle is about 215 s, under the 5 min minimum interval.
-const storageRefreshTimeout = 4*docker.StoragePartTimeout + 10*time.Second
+// Allow 250 s for the four sequential requests plus headroom. Including
+// the 5 s image list, the cycle stays under the 5 min minimum interval.
+const storageRefreshTimeout = docker.StorageCollectionTimeout + 10*time.Second
 
 type storageQuerier interface {
 	StorageUsage(context.Context) (model.StorageUsage, error)
@@ -44,9 +43,13 @@ func (s *System) StorageUsage(context.Context) (model.StorageUsage, error) {
 	}
 
 	if usage.Freshness.Stale || !usage.Freshness.Complete || len(usage.Missing) > 0 {
-		usage.Cleanup = nil
 		usage.Applications = []model.ApplicationStorage{}
+
+		if usage.Freshness.Stale || usage.Freshness.ObservedAt == nil || !slices.Equal(usage.Missing, []string{docker.StoragePartVolumes}) {
+			usage.Cleanup = nil
+		}
 	}
+
 	return usage, nil
 }
 

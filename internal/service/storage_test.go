@@ -312,3 +312,45 @@ func TestStoragePreviewInvalidatedDuringRefresh(t *testing.T) {
 		})
 	}
 }
+
+func TestStoragePartialPreviewDependencies(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name        string
+		missing     []string
+		stale       bool
+		wantCleanup bool
+	}{
+		{name: "only volumes", missing: []string{docker.StoragePartVolumes}, wantCleanup: true},
+		{name: "stale", missing: []string{docker.StoragePartVolumes}, stale: true},
+		{name: "missing containers", missing: []string{docker.StoragePartContainers}},
+		{name: "missing cache", missing: []string{docker.StoragePartBuildCache}},
+		{name: "missing images", missing: []string{docker.StoragePartImages}},
+		{name: "mixed failures", missing: []string{docker.StoragePartVolumes, docker.StoragePartImages}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			system := testSystem(t, stubDaemonQuerier{})
+			system.storage = model.StorageUsage{Cleanup: &model.CleanupPreview{CacheBytes: 900}}
+			usage := model.StorageUsage{
+				Applications: []model.ApplicationStorage{{Name: "partial"}},
+				Cleanup:      &model.CleanupPreview{CacheBytes: 42},
+			}
+			failure := &docker.StorageCollectionError{}
+
+			for _, part := range tt.missing {
+				failure.Parts = append(failure.Parts, docker.StoragePartError{Part: part, Err: context.DeadlineExceeded})
+			}
+
+			system.applyStorage(time.Now().UTC(), usage, failure, system.imageGeneration)
+			system.storage.Freshness.Stale = tt.stale
+			got := readStorageSnapshot(t, system)
+
+			if got.Freshness.Complete || len(got.Applications) != 0 || (got.Cleanup != nil) != tt.wantCleanup || (got.Cleanup != nil && got.Cleanup.CacheBytes != 42) {
+				t.Fatalf("partial snapshot = %+v", got)
+			}
+		})
+	}
+}

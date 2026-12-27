@@ -18,7 +18,7 @@ Set `TOUCHGRASS_DEPLOY_GUARD=true` and restart to enforce admission for new Touc
 
 ## SQLite snapshots
 
-The dashboard shows local raw and archived counts, bytes and the newest snapshot timestamp. Filesystem paths and hashes stay on the host. The inventory refreshes on startup and maintenance passes. Archive counts alone do not establish recoverability.
+The dashboard shows local raw and archived counts, bytes and the newest snapshot timestamp. Filesystem paths and hashes stay on the host. The inventory refreshes on startup and maintenance passes. It excludes unfinished raw snapshots, including files with open SQLite journals. Archive counts alone do not establish recoverability.
 
 - **Default** — classic retention trims older raw copies to `TOUCHGRASS_SQLITE_BACKUP_KEEP` (14 by default). Existing archives remain untouched.
 - **Opt in** — stop any independent compressor after its current job finishes. Check the snapshot directory, ownership and available space, then set `TOUCHGRASS_SQLITE_BACKUP_COMPRESS=true` and restart. Only one scheduler should manage compression. Leave this flag off while an external timer is active.
@@ -28,7 +28,7 @@ The dashboard shows local raw and archived counts, bytes and the newest snapshot
 
 ## Disk accounting and cleanup
 
-`GET /api/storage/usage` requires `host.read` and fleet scope. It reads a cached background snapshot. Docker refreshes at most once every five minutes. A dedicated single-permit guard bounds each of four sequential Docker requests to 50 seconds. For a partial sample, `missing` lists the failed parts. Entries from those parts may be carried forward. Stale or incomplete data suppresses application estimates and the cleanup preview.
+`GET /api/storage/usage` requires `host.read` and fleet scope. It reads a cached background snapshot. Docker refreshes at most once every five minutes. Docker requests run one at a time with up to 100 seconds for volumes and 50 seconds each for images, build cache and containers. For a partial sample, `missing` lists the failed parts. Entries from those parts may be carried forward. Application sizes require a complete reading. If only volumes are missing, the independent image and build cache estimates remain visible. Other incomplete or stale readings hide the cleanup preview.
 
 The `applications` chart groups measured container writable layers and volumes by the Compose project label. Unlabeled objects remain in the inventory. Bind mounts, logs, backups and filesystem metadata are outside Docker accounting. `unknown_sizes` marks incomplete byte counts. `image_layers_bytes` counts shared layers once. Never sum image sizes, cache estimates and host usage. Docker and the host can use different filesystems.
 

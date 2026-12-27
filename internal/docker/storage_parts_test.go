@@ -16,9 +16,10 @@ import (
 
 // fakeDiskUsage answers per-part queries; parts in block wait for the deadline.
 type fakeDiskUsage struct {
-	block map[types.DiskUsageObject]bool
-	fail  map[types.DiskUsageObject]error
-	calls []types.DiskUsageObject
+	block     map[types.DiskUsageObject]bool
+	fail      map[types.DiskUsageObject]error
+	calls     []types.DiskUsageObject
+	deadlines map[types.DiskUsageObject]time.Duration
 }
 
 func (f *fakeDiskUsage) DiskUsage(ctx context.Context, options types.DiskUsageOptions) (types.DiskUsage, error) {
@@ -28,6 +29,11 @@ func (f *fakeDiskUsage) DiskUsage(ctx context.Context, options types.DiskUsageOp
 
 	object := options.Types[0]
 	f.calls = append(f.calls, object)
+
+	if f.deadlines != nil {
+		deadline, _ := ctx.Deadline()
+		f.deadlines[object] = time.Until(deadline)
+	}
 
 	if f.block[object] {
 		<-ctx.Done()
@@ -81,6 +87,29 @@ func TestCollectStorageParts(t *testing.T) {
 			wantCategory: StorageErrorTimeout,
 		},
 		{
+			name:         "volumes time out",
+			api:          &fakeDiskUsage{block: map[types.DiskUsageObject]bool{types.VolumeObject: true}},
+			wantMissing:  []string{StoragePartVolumes},
+			wantEntries:  2,
+			wantLayers:   true,
+			wantCategory: StorageErrorTimeout,
+		},
+		{
+			name:         "build cache times out",
+			api:          &fakeDiskUsage{block: map[types.DiskUsageObject]bool{types.BuildCacheObject: true}},
+			wantMissing:  []string{StoragePartBuildCache},
+			wantEntries:  2,
+			wantLayers:   true,
+			wantCategory: StorageErrorTimeout,
+		},
+		{
+			name:         "images time out",
+			api:          &fakeDiskUsage{block: map[types.DiskUsageObject]bool{types.ImageObject: true}},
+			wantMissing:  []string{StoragePartImages},
+			wantEntries:  3,
+			wantCategory: StorageErrorTimeout,
+		},
+		{
 			name:         "all parts fail",
 			api:          &fakeDiskUsage{block: allObjects},
 			wantMissing:  []string{StoragePartImages, StoragePartVolumes, StoragePartBuildCache, StoragePartContainers},
@@ -116,6 +145,14 @@ func TestCollectStorageParts(t *testing.T) {
 			}
 
 			checkStoragePartErrors(t, err, tt.wantMissing, tt.wantCategory)
+
+			if slices.Equal(tt.wantMissing, []string{StoragePartVolumes}) {
+				if got.Cleanup == nil || got.Cleanup.DanglingBytes != 40 || got.Cleanup.CacheBytes != 30 || len(got.Applications) > 0 {
+					t.Fatalf("volume failure affected independent estimates = %+v", got)
+				}
+
+				return
+			}
 
 			if len(tt.wantMissing) > 0 {
 				if got.Cleanup != nil || len(got.Applications) > 0 {
@@ -167,3 +204,25 @@ type forbiddenError struct{}
 
 func (forbiddenError) Error() string { return "forbidden" }
 func (forbiddenError) Forbidden()    {}
+
+func TestStoragePartDeadlines(t *testing.T) {
+	t.Parallel()
+
+	api := &fakeDiskUsage{deadlines: make(map[types.DiskUsageObject]time.Duration)}
+	guard := newRequestGuard(requestGuardConfig{MaxConcurrent: 1})
+
+	if _, err := collectStorageParts(t.Context(), guard, api, StoragePartTimeout); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, part := range storageParts {
+		want := 50 * time.Second
+		if part.object == types.VolumeObject {
+			want = 100 * time.Second
+		}
+
+		if got := api.deadlines[part.object]; got > want || got < want-time.Second {
+			t.Errorf("%s budget = %v, want %v", part.name, got, want)
+		}
+	}
+}

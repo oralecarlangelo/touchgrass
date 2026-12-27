@@ -1650,7 +1650,7 @@ paths:
         part succeeded.
       responses:
         '200':
-          description: Cached fleet report. Incomplete Docker data suppresses cleanup estimates and project sizes.
+          description: Cached fleet report. Partial readings omit project sizes. Cleanup estimates remain available if only volumes are missing.
           content:
             application/json:
               schema:

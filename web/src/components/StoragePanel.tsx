@@ -48,7 +48,9 @@ export default function StoragePanel({ revision, onUnauthorized }: { revision: n
   const loading = usageLoading || hostLoading;
   const pending = !usage && usageLoading;
   const observedAt = usage?.freshness.observed_at;
-  const current = usage && !usageError && snapshotHeartbeat(usage.freshness) === 'current' && !usage.missing?.length;
+  const fresh = observedAt && !usageError && !usage?.freshness.stale;
+  const current = fresh && usage?.freshness.complete && !usage.missing?.length;
+  const cacheCurrent = current || (fresh && usage?.missing?.length === 1 && usage.missing[0] === 'volumes');
   const capacity = usage?.capacity;
   const stale = !!usageError || !capacity?.sampled_at || capacity.stale || capacity.status === 'unknown';
   return (
@@ -78,7 +80,7 @@ export default function StoragePanel({ revision, onUnauthorized }: { revision: n
       )}
       <div className={showDocker ? 'grid min-w-0 gap-4 md:grid-cols-2 xl:grid-cols-3' : ''}>
         {showDocker && <ApplicationUsage apps={current ? usage?.applications : undefined} pending={pending} />}
-        {showDocker && <CacheUsage data={current ? usage?.cleanup : null} pending={pending} />}
+        {showDocker && <CacheUsage data={cacheCurrent ? usage?.cleanup : null} pending={pending} />}
         <BackupUsage data={usage?.backups} pending={pending} />
       </div>
       {showDocker && usage && observedAt && <DockerInventory usage={usage} sampledAt={observedAt} />}

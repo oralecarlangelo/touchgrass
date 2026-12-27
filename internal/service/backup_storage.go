@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -67,6 +68,31 @@ func (m *Maintenance) liveDatabaseInfo() (os.FileInfo, error) {
 	return os.Stat(m.databasePath)
 }
 
+// VACUUM INTO creates its final filename before the data is complete. Only
+// count a nonempty snapshot after Backup seals it and SQLite closes its journal.
+func (m *Maintenance) completeSnapshot(info os.FileInfo, archive bool) bool {
+	if !info.Mode().IsRegular() {
+		return false
+	}
+
+	if archive {
+		return true
+	}
+
+	if info.Size() == 0 || info.Mode().Perm() != 0o600 {
+		return false
+	}
+
+	for _, suffix := range []string{"-journal", "-wal", "-shm"} {
+		path := filepath.Join(m.backupDir, info.Name()+suffix)
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			return false
+		}
+	}
+
+	return true
+}
+
 func (m *Maintenance) snapshotInventory() (model.BackupStorage, time.Time, []string, error) {
 	keep := m.backupKeep
 	if m.backupCompress {
@@ -102,7 +128,7 @@ func (m *Maintenance) snapshotInventory() (model.BackupStorage, time.Time, []str
 			return summary, newest, names, fmt.Errorf("reading sqlite backup metadata: %w", err)
 		}
 
-		if !info.Mode().IsRegular() || (live != nil && os.SameFile(live, info)) {
+		if !m.completeSnapshot(info, archive) || (live != nil && os.SameFile(live, info)) {
 			continue
 		}
 

@@ -12,6 +12,7 @@ import (
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/image"
 	"github.com/docker/docker/api/types/volume"
+	"github.com/oralecarlangelo/touchgrass/internal/model"
 )
 
 // fakeDiskUsage answers per-part queries; parts in block wait for the deadline.
@@ -112,7 +113,7 @@ func TestCollectStorageParts(t *testing.T) {
 		{
 			name:         "all parts fail",
 			api:          &fakeDiskUsage{block: allObjects},
-			wantMissing:  []string{StoragePartImages, StoragePartVolumes, StoragePartBuildCache, StoragePartContainers},
+			wantMissing:  []string{StoragePartImages, StoragePartBuildCache, StoragePartContainers, StoragePartVolumes},
 			wantCategory: StorageErrorTimeout,
 		},
 		{
@@ -131,7 +132,9 @@ func TestCollectStorageParts(t *testing.T) {
 
 			guard := newRequestGuard(requestGuardConfig{MaxConcurrent: 1, FailureLimit: 10})
 
-			got, err := collectStorageParts(t.Context(), guard, tt.api, 20*time.Millisecond)
+			client := &Client{storageGuard: guard}
+
+			got, err := client.collectStorageParts(t.Context(), tt.api, 20*time.Millisecond, nil)
 			if len(tt.api.calls) != len(storageParts) {
 				t.Fatalf("calls = %v, want one per part", tt.api.calls)
 			}
@@ -147,7 +150,7 @@ func TestCollectStorageParts(t *testing.T) {
 			checkStoragePartErrors(t, err, tt.wantMissing, tt.wantCategory)
 
 			if slices.Equal(tt.wantMissing, []string{StoragePartVolumes}) {
-				if got.Cleanup == nil || got.Cleanup.DanglingBytes != 40 || got.Cleanup.CacheBytes != 30 || len(got.Applications) > 0 {
+				if got.Cleanup == nil || got.Cleanup.DanglingBytes != 40 || got.Cleanup.CacheBytes != 30 || len(got.Applications) != 1 || got.Applications[0].WritableBytes != 10 || got.Applications[0].VolumeBytes != 0 {
 					t.Fatalf("volume failure affected independent estimates = %+v", got)
 				}
 
@@ -211,18 +214,59 @@ func TestStoragePartDeadlines(t *testing.T) {
 	api := &fakeDiskUsage{deadlines: make(map[types.DiskUsageObject]time.Duration)}
 	guard := newRequestGuard(requestGuardConfig{MaxConcurrent: 1})
 
-	if _, err := collectStorageParts(t.Context(), guard, api, StoragePartTimeout); err != nil {
+	client := &Client{storageGuard: guard}
+
+	if _, err := client.collectStorageParts(t.Context(), api, volumeTimeout, nil); err != nil {
 		t.Fatal(err)
 	}
 
 	for _, part := range storageParts {
 		want := 50 * time.Second
 		if part.object == types.VolumeObject {
-			want = 100 * time.Second
+			want = 4 * time.Minute
 		}
 
 		if got := api.deadlines[part.object]; got > want || got < want-time.Second {
 			t.Errorf("%s budget = %v, want %v", part.name, got, want)
 		}
+	}
+}
+
+func TestStoragePublishesOnceBeforeVolumeWalk(t *testing.T) {
+	t.Parallel()
+
+	api := &fakeDiskUsage{}
+	client := &Client{storageGuard: newRequestGuard(requestGuardConfig{})}
+	client.SetCacheBudget(123)
+
+	count := 0
+
+	final, err := client.collectStorageParts(t.Context(), api, volumeTimeout, func(partial model.StorageUsage) {
+		count++
+
+		if !slices.Equal(api.calls, []types.DiskUsageObject{types.ImageObject, types.BuildCacheObject, types.ContainerObject}) {
+			t.Errorf("calls before preview = %v", api.calls)
+		}
+
+		checkPendingVolumes(t, partial)
+	})
+	if err != nil || count != 1 || len(api.calls) != 4 || len(final.Entries) != 3 || final.Cleanup == nil || final.Cleanup.CacheBudgetBytes != 123 {
+		t.Fatalf("final = %+v, err = %v, previews = %d, calls = %v", final, err, count, api.calls)
+	}
+
+	api.fail = map[types.DiskUsageObject]error{types.ContainerObject: context.DeadlineExceeded}
+
+	if _, err := client.collectStorageParts(t.Context(), api, volumeTimeout, func(model.StorageUsage) { count++ }); err == nil || count != 1 {
+		t.Fatal("failed container request must suppress early preview")
+	}
+}
+
+func checkPendingVolumes(t *testing.T, partial model.StorageUsage) {
+	t.Helper()
+
+	if !slices.Equal(partial.Missing, []string{StoragePartVolumes}) || len(partial.Entries) != 2 ||
+		len(partial.Applications) != 1 || partial.Applications[0].WritableBytes != 10 || partial.Applications[0].VolumeBytes != 0 ||
+		partial.Cleanup == nil || partial.Cleanup.CacheBudgetBytes != 123 {
+		t.Errorf("partial = %+v", partial)
 	}
 }

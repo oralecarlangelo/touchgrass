@@ -50,7 +50,9 @@ export default function StoragePanel({ revision, onUnauthorized }: { revision: n
   const observedAt = usage?.freshness.observed_at;
   const fresh = observedAt && !usageError && !usage?.freshness.stale;
   const current = fresh && usage?.freshness.complete && !usage.missing?.length;
-  const cacheCurrent = current || (fresh && usage?.missing?.length === 1 && usage.missing[0] === 'volumes');
+  const volumesMissing = !!fresh && usage?.missing?.length === 1 && usage.missing[0] === 'volumes';
+  const measuringVolumes = volumesMissing && !usage?.freshness.last_error_category;
+  const apps = current || (volumesMissing && usage?.applications?.length) ? usage?.applications : undefined;
   const capacity = usage?.capacity;
   const stale = !!usageError || !capacity?.sampled_at || capacity.stale || capacity.status === 'unknown';
   return (
@@ -71,16 +73,16 @@ export default function StoragePanel({ revision, onUnauthorized }: { revision: n
       {showDocker && usage && !current && (
         <HeartbeatStatus
           label="Docker accounting"
-          state={usageError && observedAt ? 'stale' : snapshotHeartbeat(usage.freshness)}
+          state={measuringVolumes ? 'waiting' : usageError && observedAt ? 'stale' : snapshotHeartbeat(usage.freshness)}
           observedAt={observedAt}
-          detail={storageUsageDetail(usage)}
+          detail={measuringVolumes ? 'Measuring volumes…' : storageUsageDetail(usage)}
           action={usage.freshness.last_error_category === 'collection_failed'
             ? <a href="#/fleet" className="inline-block underline underline-offset-4">Open Fleet</a> : null}
         />
       )}
       <div className={showDocker ? 'grid min-w-0 gap-4 md:grid-cols-2 xl:grid-cols-3' : ''}>
-        {showDocker && <ApplicationUsage apps={current ? usage?.applications : undefined} pending={pending} />}
-        {showDocker && <CacheUsage data={cacheCurrent ? usage?.cleanup : null} pending={pending} />}
+        {showDocker && <ApplicationUsage apps={apps} writableOnly={volumesMissing} pending={pending} />}
+        {showDocker && <CacheUsage data={current || volumesMissing ? usage?.cleanup : null} pending={pending} />}
         <BackupUsage data={usage?.backups} pending={pending} />
       </div>
       {showDocker && usage && observedAt && <DockerInventory usage={usage} sampledAt={observedAt} />}

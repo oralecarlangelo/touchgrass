@@ -18,6 +18,8 @@ Set `TOUCHGRASS_DEPLOY_GUARD=true` and restart to enforce admission for new Touc
 
 ## SQLite snapshots
 
+If a backup takes longer than two maintenance intervals, health checks look for recent writes to the scheduled file. A stalled or failed copy still reports a failure. A progressing backup has at most 45 minutes from the last successful sweep. When a snapshot overruns its interval, the scheduler runs one catch-up sweep immediately.
+
 The dashboard shows local raw and archived counts, bytes and the newest snapshot timestamp. Filesystem paths and hashes stay on the host. The inventory refreshes on startup and maintenance passes. It excludes unfinished raw snapshots, including files with open SQLite journals. Archive counts alone do not establish recoverability.
 
 - **Default** — classic retention trims older raw copies to `TOUCHGRASS_SQLITE_BACKUP_KEEP` (14 by default). Existing archives remain untouched.
@@ -28,7 +30,9 @@ The dashboard shows local raw and archived counts, bytes and the newest snapshot
 
 ## Disk accounting and cleanup
 
-`GET /api/storage/usage` requires `host.read` and fleet scope. It reads a cached background snapshot. Docker refreshes at most once every five minutes. Docker requests run one at a time with up to 100 seconds for volumes and 50 seconds each for images, build cache and containers. For a partial sample, `missing` lists the failed parts. Entries from those parts may be carried forward. Application sizes require a complete reading. If only volumes are missing, the independent image and build cache estimates remain visible. Other incomplete or stale readings hide the cleanup preview.
+`GET /api/storage/usage` requires `host.read` and fleet scope. It reads a cached background snapshot. The collector waits at least five minutes between scans. Images, build cache and containers each have a 50-second deadline. The volume scan runs last and has up to four minutes. Scans never overlap.
+
+On a cold start, the dashboard can show writable layers and independent cleanup estimates while volumes are still being measured. A fresh report with only `volumes` in `missing` excludes volumes from the project breakdown. An empty error category means the scan is in progress. A timeout leaves these partial figures available. Stale data or any other missing measurement hides the cleanup preview. Refresh the report after the scan completes to see combined sizes.
 
 The `applications` chart groups measured container writable layers and volumes by the Compose project label. Unlabeled objects remain in the inventory. Bind mounts, logs, backups and filesystem metadata are outside Docker accounting. `unknown_sizes` marks incomplete byte counts. `image_layers_bytes` counts shared layers once. Never sum image sizes, cache estimates and host usage. Docker and the host can use different filesystems.
 

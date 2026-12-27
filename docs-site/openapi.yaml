@@ -1642,15 +1642,16 @@ paths:
       tags: [system]
       summary: Host capacity, deployment readiness, snapshots and Docker storage
       description: >-
-        Collected per part (images, volumes, build_cache, containers). `missing`
-        lists parts not measured in the last collection (previous values are
-        kept when known); `freshness.complete` is false when any part failed and
-        `freshness.last_error_category` is `timeout`, `permission_denied` or
-        `collection_failed`. `freshness.observed_at` is set when at least one
-        part succeeded.
+        Images, build cache and containers are collected before volumes.
+        A partial report sets `freshness.complete` to false and lists unavailable
+        parts in `missing`. When only volumes are missing, application figures
+        cover writable layers only. Use `writable_bytes` and omit volume totals.
+        No error category means measurement is still in progress. A failed
+        part reports `timeout`, `permission_denied` or `collection_failed`.
+        `freshness.observed_at` is set when at least one part succeeded.
       responses:
         '200':
-          description: Cached fleet report. Partial readings omit project sizes. Cleanup estimates remain available if only volumes are missing.
+          description: Cached fleet report. Fresh image and cache estimates remain available if only volumes are missing.
           content:
             application/json:
               schema:
@@ -3947,7 +3948,7 @@ components:
         size_bytes: { type: integer }
         created_at: { type: string, format: date-time }
         containers: { type: integer }
-        dangling: { type: boolean, description: No real repo:tag name }
+        dangling: { type: boolean, description: "No real repo:tag name" }
         in_use: { type: boolean, description: containers > 0 }
     ImageChange:
       type: object

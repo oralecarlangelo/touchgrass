@@ -5,7 +5,9 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/oralecarlangelo/touchgrass/internal/docker"
@@ -333,7 +335,7 @@ func TestStoragePartialPreviewDependencies(t *testing.T) {
 			t.Parallel()
 
 			system := testSystem(t, stubDaemonQuerier{})
-			system.storage = model.StorageUsage{Cleanup: &model.CleanupPreview{CacheBytes: 900}}
+			system.storage = model.StorageUsage{Cleanup: &model.CleanupPreview{CacheBytes: 900}, Entries: []model.StorageEntry{{Kind: storageKindVolume, ID: "old-volume"}}}
 			usage := model.StorageUsage{
 				Applications: []model.ApplicationStorage{{Name: "partial"}},
 				Cleanup:      &model.CleanupPreview{CacheBytes: 42},
@@ -348,9 +350,124 @@ func TestStoragePartialPreviewDependencies(t *testing.T) {
 			system.storage.Freshness.Stale = tt.stale
 			got := readStorageSnapshot(t, system)
 
-			if got.Freshness.Complete || len(got.Applications) != 0 || (got.Cleanup != nil) != tt.wantCleanup || (got.Cleanup != nil && got.Cleanup.CacheBytes != 42) {
+			if got.Freshness.Complete || len(got.Entries) != 0 || (len(got.Applications) == 1) != tt.wantCleanup || (got.Cleanup != nil) != tt.wantCleanup || (got.Cleanup != nil && got.Cleanup.CacheBytes != 42) {
 				t.Fatalf("partial snapshot = %+v", got)
 			}
 		})
+	}
+}
+
+type progressiveDaemon struct {
+	stubDaemonQuerier
+	scans    atomic.Int32
+	scanTime time.Duration
+}
+
+func (d *progressiveDaemon) ProgressiveStorageUsage(ctx context.Context, publish func(model.StorageUsage)) (model.StorageUsage, error) {
+	d.scans.Add(1)
+
+	publish(model.StorageUsage{
+		Missing:      []string{docker.StoragePartVolumes},
+		Applications: []model.ApplicationStorage{{Name: "orchard-storage", WritableBytes: 42}},
+		Cleanup:      &model.CleanupPreview{CacheBytes: 7},
+	})
+
+	select {
+	case <-ctx.Done():
+		return model.StorageUsage{}, ctx.Err()
+	case <-time.After(d.scanTime):
+		return model.StorageUsage{
+			Applications: []model.ApplicationStorage{{Name: "orchard-storage", WritableBytes: 42, VolumeBytes: 90}},
+			Cleanup:      &model.CleanupPreview{CacheBytes: 7},
+		}, nil
+	}
+}
+
+func TestStorageRefreshPublishesProgressAndWaitsAfterSlowScan(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		daemon := &progressiveDaemon{scanTime: 390 * time.Second}
+		system := testSystem(t, daemon)
+
+		go system.runStorageRefresh(ctx, time.Minute)
+
+		synctest.Wait()
+
+		checkPendingScan(t, system)
+
+		system.refreshStorage(ctx)
+		time.Sleep(daemon.scanTime)
+		synctest.Wait()
+
+		first := readStorageSnapshot(t, system)
+		if !first.Freshness.Complete || len(first.Applications) != 1 || first.Applications[0].VolumeBytes != 90 || daemon.scans.Load() != 1 {
+			t.Fatalf("complete = %+v, calls = %d", first, daemon.scans.Load())
+		}
+
+		checkNextScan(t, system, daemon, first)
+	})
+}
+
+func checkPendingScan(t *testing.T, system *System) {
+	t.Helper()
+
+	pending := readStorageSnapshot(t, system)
+	if pending.Freshness.Complete || pending.Freshness.Stale || pending.Freshness.LastErrorCategory != "" ||
+		pending.Freshness.ObservedAt == nil || pending.Cleanup == nil || len(pending.Applications) != 1 ||
+		!slices.Equal(pending.Missing, []string{docker.StoragePartVolumes}) {
+		t.Fatalf("pending = %+v", pending)
+	}
+}
+
+func checkNextScan(t *testing.T, system *System, daemon *progressiveDaemon, first model.StorageUsage) {
+	t.Helper()
+
+	time.Sleep(5*time.Minute + daemon.scanTime - time.Second)
+	synctest.Wait()
+
+	prior := readStorageSnapshot(t, system)
+	if !prior.Freshness.Complete || prior.Freshness.Stale || prior.Freshness.ObservedAt != first.Freshness.ObservedAt || daemon.scans.Load() != 2 {
+		t.Fatalf("during second scan = %+v, calls = %d", prior, daemon.scans.Load())
+	}
+
+	system.invalidateImages()
+	time.Sleep(time.Second)
+	synctest.Wait()
+
+	if next := readStorageSnapshot(t, system); !next.Freshness.Complete || next.Cleanup != nil || next.Freshness.ObservedAt == first.Freshness.ObservedAt || daemon.scans.Load() != 2 {
+		t.Fatalf("second scan = %+v, calls = %d", next, daemon.scans.Load())
+	}
+
+	time.Sleep(5*time.Minute - time.Second)
+	synctest.Wait()
+
+	if daemon.scans.Load() != 2 {
+		t.Fatal("overdue tick triggered another scan without waiting a full interval")
+	}
+}
+
+func TestStorageProgressRejectsInvalidatedPreview(t *testing.T) {
+	t.Parallel()
+
+	system := testSystem(t, stubDaemonQuerier{})
+	old := time.Now().Add(-time.Hour)
+	system.storageMaxAge = time.Minute
+	system.storage.Freshness = model.CollectionFreshness{ObservedAt: &old, Complete: true}
+	generation := system.imageGeneration
+
+	system.invalidateImages()
+	system.publishStorageProgress(time.Now(), model.StorageUsage{
+		Missing:      []string{docker.StoragePartVolumes},
+		Applications: []model.ApplicationStorage{{Name: "new-project"}},
+		Cleanup:      &model.CleanupPreview{CacheBytes: 42},
+	}, generation)
+
+	got := readStorageSnapshot(t, system)
+	if got.Freshness.Stale || got.Cleanup != nil || len(got.Applications) != 1 {
+		t.Fatalf("unexpected progress after mutation = %+v", got)
 	}
 }

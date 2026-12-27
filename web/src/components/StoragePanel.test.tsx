@@ -90,8 +90,27 @@ describe('storage overview', () => {
     expect(screen.getByText('22.0 GiB')).toBeTruthy();
   });
 
+  it.each([undefined, 'timeout'] as const)('shows only writable layers while volumes are missing (%s)', async (category) => {
+    respond({ ...report, missing: ['volumes'], freshness: { ...report.freshness, complete: false, last_error_category: category } });
+    render(<StoragePanel revision={0} onUnauthorized={vi.fn()} />);
+    await screen.findByText('Writable layers only');
+    expect(screen.getByText('≥ 1.0 GiB')).toBeTruthy();
+    expect(screen.queryByText('≥ 6.0 GiB')).toBeNull();
+    expect(screen.queryByText('Volumes')).toBeNull();
+    fireEvent.click(screen.getByText('All project sizes'));
+    expect(screen.getByText('Containers (1) · 1.0 GiB')).toBeTruthy();
+    expect(screen.queryByText(/^Volumes \(/)).toBeNull();
+    if (category) {
+      expect(screen.getByText('Degraded')).toBeTruthy();
+    } else {
+      expect(screen.getByText('Collecting')).toBeTruthy();
+      expect(screen.getByText('Measuring volumes…')).toBeTruthy();
+      expect(screen.queryByText(/could not be measured/)).toBeNull();
+    }
+  });
+
   it('keeps fresh cache estimates when only volumes timed out, until a refresh fails', async () => {
-    respond({ ...report, missing: ['volumes'], freshness: { ...report.freshness, complete: false, last_error_category: 'timeout' } });
+    respond({ ...report, applications: [], missing: ['volumes'], freshness: { ...report.freshness, complete: false, last_error_category: 'timeout' } });
     render(<StoragePanel revision={0} onUnauthorized={vi.fn()} />);
     await screen.findByText('Project sizes unavailable');
     expect(screen.getByRole('meter').getAttribute('aria-valuenow')).toBe('60');
@@ -110,8 +129,8 @@ describe('storage overview', () => {
   ] satisfies (Pick<StorageUsage, 'missing' | 'cleanup'> & { stale: boolean })[])('hides incomplete cache data %#', async ({ missing, stale, cleanup }) => {
     respond({ ...report, missing, cleanup, freshness: { ...report.freshness, complete: false, stale } });
     render(<StoragePanel revision={0} onUnauthorized={vi.fn()} />);
-    await screen.findByText('Project sizes unavailable');
-    expect(screen.getByText('Cleanup preview unavailable')).toBeTruthy();
+    await screen.findByText('Cleanup preview unavailable');
+    expect(screen.getByText(!stale && missing.length === 1 && missing[0] === 'volumes' ? 'Writable layers only' : 'Project sizes unavailable')).toBeTruthy();
     expect(screen.queryByRole('meter')).toBeNull();
   });
 

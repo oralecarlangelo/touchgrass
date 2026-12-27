@@ -29,26 +29,25 @@ const (
 	StorageErrorCollectionFailed = "collection_failed"
 )
 
-// Volume walks on hosts with many mounts need a longer deadline. Queueing
-// counts toward each deadline, keeping four sequential calls below five minutes.
+// Queueing counts toward each deadline. Volume walks on hosts with many
+// mounts have their own longer deadline, after the lighter measurements.
 const (
 	StoragePartTimeout       = 50 * time.Second
-	volumeTimeoutFactor      = 2
-	StorageCollectionTimeout = (3 + volumeTimeoutFactor) * StoragePartTimeout
+	volumeTimeout            = 4 * time.Minute
+	StorageCollectionTimeout = 3*StoragePartTimeout + volumeTimeout
 )
 
 type storagePart struct {
-	name   string
-	object types.DiskUsageObject
+	name    string
+	object  types.DiskUsageObject
+	timeout time.Duration
 }
 
-// Container sizes are the slowest part on busy hosts, so they run last and
-// cannot starve the cheaper parts of their budget.
 var storageParts = []storagePart{
-	{name: StoragePartImages, object: types.ImageObject},
-	{name: StoragePartVolumes, object: types.VolumeObject},
-	{name: StoragePartBuildCache, object: types.BuildCacheObject},
-	{name: StoragePartContainers, object: types.ContainerObject},
+	{name: StoragePartImages, object: types.ImageObject, timeout: StoragePartTimeout},
+	{name: StoragePartBuildCache, object: types.BuildCacheObject, timeout: StoragePartTimeout},
+	{name: StoragePartContainers, object: types.ContainerObject, timeout: StoragePartTimeout},
+	{name: StoragePartVolumes, object: types.VolumeObject, timeout: volumeTimeout},
 }
 
 // StoragePartError records why one disk usage part was not collected.
@@ -110,32 +109,40 @@ func (c *Client) SetCacheBudget(bytes int64) {
 // deadline, so a slow part cannot discard the parts that succeeded. Missing
 // names the parts not collected; the error is a *StorageCollectionError.
 func (c *Client) StorageUsage(ctx context.Context) (model.StorageUsage, error) {
-	usage, err := collectStorageParts(ctx, c.storageGuard, c.cli, StoragePartTimeout)
-	if usage.Cleanup != nil && c.cacheBudgetBytes > 0 {
-		usage.Cleanup.CacheBudgetBytes = c.cacheBudgetBytes
-	}
-
-	return usage, err
+	return c.ProgressiveStorageUsage(ctx, nil)
 }
 
-func collectStorageParts(ctx context.Context, guard *requestGuard, api diskUsageAPI, timeout time.Duration) (model.StorageUsage, error) {
-	var (
-		combined types.DiskUsage
-		failures []StoragePartError
-	)
+// ProgressiveStorageUsage also publishes an independent snapshot immediately
+// before a potentially slow volume walk. The callback runs synchronously.
+func (c *Client) ProgressiveStorageUsage(ctx context.Context, publish func(model.StorageUsage)) (model.StorageUsage, error) {
+	return c.collectStorageParts(ctx, c.cli, volumeTimeout, publish)
+}
 
+func (c *Client) storageSummary(usage types.DiskUsage) model.StorageUsage {
+	result := summarizeStorage(usage)
+	if c.cacheBudgetBytes > 0 {
+		result.Cleanup.CacheBudgetBytes = c.cacheBudgetBytes
+	}
+
+	return result
+}
+
+func (c *Client) collectStorageParts(ctx context.Context, api diskUsageAPI, limit time.Duration, publish func(model.StorageUsage)) (model.StorageUsage, error) {
+	var failures []StoragePartError
+
+	combined := types.DiskUsage{LayersSize: -1}
 	missing := []string{}
-	haveLayers := false
 
 	for _, part := range storageParts {
-		started := time.Now()
-
-		budget := timeout
-		if part.object == types.VolumeObject {
-			budget *= volumeTimeoutFactor
+		if part.object == types.VolumeObject && len(failures) == 0 && publish != nil && ctx.Err() == nil {
+			partial := c.storageSummary(combined)
+			partial.Missing = []string{StoragePartVolumes}
+			publish(partial)
 		}
 
-		usage, err := guardedCall(ctx, guard, budget,
+		started := time.Now()
+
+		usage, err := guardedCall(ctx, c.storageGuard, min(limit, part.timeout),
 			func(callCtx context.Context) (types.DiskUsage, error) {
 				return api.DiskUsage(callCtx, types.DiskUsageOptions{Types: []types.DiskUsageObject{part.object}})
 			})
@@ -150,7 +157,6 @@ func collectStorageParts(ctx context.Context, guard *requestGuard, api diskUsage
 		case types.ImageObject:
 			combined.LayersSize = usage.LayersSize
 			combined.Images = usage.Images
-			haveLayers = true
 		case types.ContainerObject:
 			combined.Containers = usage.Containers
 		case types.VolumeObject:
@@ -160,19 +166,14 @@ func collectStorageParts(ctx context.Context, guard *requestGuard, api diskUsage
 		}
 	}
 
-	result := summarizeStorage(combined)
-	if !haveLayers {
-		result.ImageLayersBytes = nil
-	}
-
+	result := c.storageSummary(combined)
 	result.Missing = missing
 	if len(failures) > 0 {
-		// Cleanup uses only current image, container and build cache records.
+		// Without volumes, project totals include only current writable layers.
 		if !slices.Equal(missing, []string{StoragePartVolumes}) {
 			result.Cleanup = nil
+			result.Applications = []model.ApplicationStorage{}
 		}
-
-		result.Applications = []model.ApplicationStorage{}
 
 		return result, &StorageCollectionError{Parts: failures}
 	}

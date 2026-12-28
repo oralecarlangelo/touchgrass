@@ -163,6 +163,15 @@ func (s *PerformanceStore) listHTTP(ctx context.Context, table, prefix string, q
 		statement += " AND service_id = ?"
 		args = append(args, query.ServiceID)
 	}
+	// Isolate client estimates before applying the read budget. HTTP alerts,
+	// health summaries and timelines must never include browser observations.
+	if query.BrowserKind != "" {
+		statement += " AND method = ?"
+
+		args = append(args, query.BrowserKind)
+	} else {
+		statement += " AND method NOT IN ('PAGE','NAV','LOAD')"
+	}
 	statement += " ORDER BY bucket_start, service_id, method, route_family, upstream, status_class LIMIT ?"
 	args = append(args, limit)
 

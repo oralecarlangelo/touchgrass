@@ -2222,6 +2222,10 @@ paths:
         - $ref: '#/components/parameters/PerformanceStart'
         - $ref: '#/components/parameters/PerformanceEnd'
         - $ref: '#/components/parameters/PerformanceResolution'
+        - name: browser_kind
+          in: query
+          description: Return browser load estimates only, separate from server HTTP traffic.
+          schema: { type: string, enum: [PAGE, NAV, LOAD] }
         - $ref: '#/components/parameters/PerformanceRouteFamily'
         - $ref: '#/components/parameters/PerformanceSort'
         - $ref: '#/components/parameters/PerformanceLimit'
@@ -2337,6 +2341,10 @@ paths:
         - $ref: '#/components/parameters/PerformanceStart'
         - $ref: '#/components/parameters/PerformanceEnd'
         - $ref: '#/components/parameters/PerformanceResolution'
+        - name: browser_kind
+          in: query
+          description: Return browser load estimates only, separate from server HTTP traffic.
+          schema: { type: string, enum: [PAGE, NAV, LOAD] }
         - $ref: '#/components/parameters/PerformanceRouteFamily'
         - $ref: '#/components/parameters/PerformanceSort'
         - $ref: '#/components/parameters/PerformanceLimit'

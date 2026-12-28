@@ -269,3 +269,30 @@ func testHTTPBucket(ingestKey string) model.HTTPMetricBucket {
 		BytesSent: 4096, RequestBytes: 1024, IngestKey: ingestKey,
 	}
 }
+
+func TestBrowserBucketsStayOutOfHTTPReads(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	store := NewPerformanceStore(db)
+	ctx := context.Background()
+	bucket := testHTTPBucket("page-1")
+	bucket.Method = "PAGE"
+
+	if err := store.UpsertHTTP(ctx, bucket); err != nil {
+		t.Fatal(err)
+	}
+
+	query := model.PerformanceRange{Start: bucket.BucketStart, End: bucket.BucketStart.Add(time.Minute), Limit: 10}
+
+	rows, err := store.ListHTTP(ctx, query)
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("unexpected server samples %v: %v", rows, err)
+	}
+
+	query.BrowserKind = "PAGE"
+
+	rows, err = store.ListHTTP(ctx, query)
+	if err != nil || len(rows) != 1 || rows[0].Method != "PAGE" {
+		t.Fatalf("browser samples %v: %v", rows, err)
+	}
+}

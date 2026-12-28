@@ -58,6 +58,15 @@ func (s *Server) handlePerformanceRoutes(w nethttp.ResponseWriter, r *nethttp.Re
 	if !ok {
 		return
 	}
+
+	query.BrowserKind = r.URL.Query().Get("browser_kind")
+	switch query.BrowserKind {
+	case "", "PAGE", "NAV", "LOAD":
+	default:
+		writeError(w, s.logger, errors.New("invalid browser kind"), "invalid browser kind", "invalid_request", nethttp.StatusBadRequest)
+		return
+	}
+
 	result, err := s.performance.Routes(r.Context(), query)
 	if err != nil {
 		writeServiceError(w, s.logger, err, "failed to load performance routes")

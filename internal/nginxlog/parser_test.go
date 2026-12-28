@@ -37,6 +37,7 @@ func TestParserPrivacyAndRouteAllowlist(t *testing.T) {
 		extra  string
 		wanted string
 	}{
+		{name: "approved section", route: "catalog_search", wanted: "catalog_search"},
 		{name: "known", route: "checkout", wanted: "checkout"},
 		{name: "static producer alias", route: "static_assets", wanted: "static"},
 		{name: "unknown", route: "customer_profile", wanted: "other"},
@@ -51,7 +52,8 @@ func TestParserPrivacyAndRouteAllowlist(t *testing.T) {
 			t.Parallel()
 
 			line := `{"timestamp":"2026-10-16T01:02:03Z","method":"GET","status":"200","route_family":"` + tt.route + `","request_time":"0.001","upstream_connect_time":"-","upstream_header_time":"-","upstream_response_time":"-","upstream_status":"-","upstream_addr":"-","bytes_sent":"1","request_length":"2","connection_requests":"1"` + tt.extra + `}`
-			got, err := (Parser{}).Parse([]byte(line))
+
+			got, err := (Parser{RouteLabels: []string{"catalog_search"}}).Parse([]byte(line))
 			if err != nil {
 				t.Fatalf("Parse() error = %v", err)
 			}
@@ -96,5 +98,27 @@ func TestParserRejectsMalformedRecords(t *testing.T) {
 		if _, err := (Parser{}).Parse([]byte(line)); err == nil {
 			t.Errorf("Parse(%q) error = nil", line)
 		}
+	}
+}
+
+func TestBrowserKind(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ name, kind, want string }{
+		{name: "initial", kind: "PAGE", want: "PAGE"},
+		{name: "transition", kind: "NAV", want: "NAV"},
+		{name: "later", kind: "LOAD", want: "LOAD"},
+		{name: "unknown", kind: "private", want: "OTHER"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			line := strings.Replace(validTimingLine, `"method":"GET"`, `"method":"PAGE","browser_kind":"`+tc.kind+`"`, 1)
+
+			got, err := (Parser{}).Parse([]byte(line))
+			if err != nil || got.Method != tc.want {
+				t.Fatalf("method = %q, error = %v", got.Method, err)
+			}
+		})
 	}
 }

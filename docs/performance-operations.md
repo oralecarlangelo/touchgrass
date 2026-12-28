@@ -181,3 +181,41 @@ files are left untouched.
    prior Touch Grass image/config if the UI or API itself must roll back.
 5. Compare CPU, memory, disk, and request latency to the captured baseline and
    document the rollback result.
+
+## Finding costly HTTP routes
+
+Open Performance → HTTP routes for the selected service and time window.
+Total time ranks summed request durations. Concurrent calls overlap, so this
+is neither elapsed page time nor CPU usage. Switch to P95 latency for slow
+responses or Server errors for 5xx counts. Compare with the previous window
+and check the request count before interpreting a change. The chart shows
+six leading groups above zero. The table includes up to 100 groups returned
+by the API, ordered by P95 before truncation. Percentiles use bucket bounds
+and saturate at five seconds.
+
+For additional deployment-specific groups, set TOUCHGRASS_ROUTE_LABELS to a
+comma-separated list of up to 96 reviewed labels such as catalog_search,basket.
+Each must begin with a lowercase letter and use at most 40 lowercase letters,
+digits or underscores. Map only fixed labels at the proxy. Never derive them
+from a user, URL segment, tenant or query. Unknown labels still become other.
+Restart the collector before enabling the matching proxy labels. Old samples
+remain in their original groups.
+
+## Browser measurements
+
+Performance → Page loads reads a separate series for first load (PAGE),
+navigation (NAV), or in-page activity (LOAD). Each view reads only while open,
+with the same service and time permissions as HTTP routes. Use the section
+filter, compare total duration with P95 and sample size, then cross-check the
+HTTP routes panel for the same window. These are independent aggregates.
+They cannot prove causation or reconstruct a particular session.
+
+Producers can emit the existing timing format with a fixed browser_kind
+(PAGE, NAV or LOAD), allowlisted route_family, request_time in seconds,
+status "204", bytes_sent and request_length "0", and connection_requests "1".
+Do not trust public headers as HTTP measurements. At the producer, validate
+labels and durations, rate-limit submissions and omit identifying fields.
+These are untrusted estimates. The normal HTTP method alone cannot create
+a browser observation. Rollups keep the browser kind separate and exclude
+these records from HTTP alerts, summaries and timelines. Use the browser_kind
+parameter on the authorized performance/routes read to select one stage.

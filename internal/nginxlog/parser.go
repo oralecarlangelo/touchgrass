@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -31,6 +32,7 @@ var allowedMethods = map[string]bool{
 }
 
 type timingRecord struct {
+	BrowserKind        string `json:"browser_kind"`
 	Timestamp          string `json:"timestamp"`
 	Method             string `json:"method"`
 	Status             string `json:"status"`
@@ -48,18 +50,29 @@ type timingRecord struct {
 
 // Parser decodes only the fields represented by timingRecord. Unknown JSON
 // fields—including a mistakenly supplied raw URI—are ignored and never copied.
-type Parser struct{}
+type Parser struct{ RouteLabels []string }
 
-// Parse validates one Nginx timing line and returns a bounded observation.
-func (Parser) Parse(line []byte) (model.HTTPObservation, error) {
+func decodeRecord(line []byte) (timingRecord, error) {
 	decoder := json.NewDecoder(bytes.NewReader(line))
+
 	var record timingRecord
 	if err := decoder.Decode(&record); err != nil {
-		return model.HTTPObservation{}, errors.New("nginx timing record is malformed")
+		return timingRecord{}, errors.New("nginx timing record is malformed")
 	}
+
 	var trailing any
 	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
-		return model.HTTPObservation{}, errors.New("nginx timing record has trailing data")
+		return timingRecord{}, errors.New("nginx timing record has trailing data")
+	}
+
+	return record, nil
+}
+
+// Parse validates one Nginx timing line and returns a bounded observation.
+func (p Parser) Parse(line []byte) (model.HTTPObservation, error) {
+	record, err := decodeRecord(line)
+	if err != nil {
+		return model.HTTPObservation{}, err
 	}
 
 	timestamp, err := time.Parse(time.RFC3339Nano, record.Timestamp)
@@ -70,13 +83,12 @@ func (Parser) Parse(line []byte) (model.HTTPObservation, error) {
 	if err != nil {
 		return model.HTTPObservation{}, err
 	}
-	upstreamStatus := 0
-	if record.UpstreamStatus != "" && record.UpstreamStatus != "-" {
-		upstreamStatus, err = firstStatus(record.UpstreamStatus)
-		if err != nil {
-			return model.HTTPObservation{}, err
-		}
+
+	upstreamStatus, err := optionalStatus(record.UpstreamStatus)
+	if err != nil {
+		return model.HTTPObservation{}, err
 	}
+
 	duration, err := timingMilliseconds(record.RequestTime, true)
 	if err != nil {
 		return model.HTTPObservation{}, fmt.Errorf("request timing: %w", err)
@@ -106,13 +118,10 @@ func (Parser) Parse(line []byte) (model.HTTPObservation, error) {
 		return model.HTTPObservation{}, err
 	}
 
-	method := strings.ToUpper(strings.TrimSpace(record.Method))
-	if !allowedMethods[method] {
-		method = "OTHER"
-	}
+	method := timingMethod(record)
 
 	return model.HTTPObservation{
-		Timestamp: timestamp.UTC(), Method: method, RouteFamily: normalizeRouteFamily(record.RouteFamily),
+		Timestamp: timestamp.UTC(), Method: method, RouteFamily: p.normalizeRouteFamily(record.RouteFamily),
 		Status: status, UpstreamStatus: upstreamStatus, DurationMS: duration,
 		UpstreamConnectMS: connect, UpstreamHeaderMS: header, UpstreamResponseMS: response,
 		BytesSent: bytesSent, RequestBytes: requestBytes, ConnectionRequests: connectionRequests,
@@ -120,12 +129,32 @@ func (Parser) Parse(line []byte) (model.HTTPObservation, error) {
 	}, nil
 }
 
-func normalizeRouteFamily(value string) string {
+// Reserve synthetic methods for the separate browser panel. Never accept
+// a client-supplied HTTP verb as a browser observation.
+func timingMethod(record timingRecord) string {
+	switch record.BrowserKind {
+	case "PAGE", "NAV", "LOAD":
+		return record.BrowserKind
+	}
+
+	method := strings.ToUpper(strings.TrimSpace(record.Method))
+	if allowedMethods[method] {
+		return method
+	}
+
+	return "OTHER"
+}
+
+func (p Parser) normalizeRouteFamily(value string) string {
 	if strings.ContainsFunc(value, unicode.IsControl) || strings.ContainsAny(value, "%?/#\\") {
 		return "other"
 	}
 	if normalized, ok := allowedRouteFamilies[value]; ok {
 		return normalized
+	}
+
+	if value != "" && slices.Contains(p.RouteLabels, value) {
+		return value
 	}
 	return "other"
 }
@@ -189,6 +218,14 @@ func boundedInt64(raw string, minimum, maximum int64, name string) (int64, error
 		return 0, fmt.Errorf("%s is invalid", name)
 	}
 	return value, nil
+}
+
+func optionalStatus(raw string) (int, error) {
+	if raw == "" || raw == "-" {
+		return 0, nil
+	}
+
+	return firstStatus(raw)
 }
 
 func firstStatus(raw string) (int, error) {

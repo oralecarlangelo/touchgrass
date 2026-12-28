@@ -424,8 +424,8 @@ func validateRouteLabels(labels string) error {
 		return nil
 	}
 
-	if strings.Count(labels, ",") >= 96 {
-		return fmt.Errorf("%s allows at most 96 labels", routeLabelsEnvVar)
+	if strings.Count(labels, ",") >= 128 {
+		return fmt.Errorf("%s allows at most 128 labels", routeLabelsEnvVar)
 	}
 
 	valid := regexp.MustCompile("^[a-z][a-z0-9_]{0,39}$")

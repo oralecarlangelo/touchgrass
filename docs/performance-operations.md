@@ -194,7 +194,7 @@ by the API, ordered by P95 before truncation. Percentiles use bucket bounds
 and saturate at five seconds.
 
 For additional deployment-specific groups, set TOUCHGRASS_ROUTE_LABELS to a
-comma-separated list of up to 96 reviewed labels such as catalog_search,basket.
+comma-separated list of up to 128 reviewed labels such as catalog_search,basket.
 Each must begin with a lowercase letter and use at most 40 lowercase letters,
 digits or underscores. Map only fixed labels at the proxy. Never derive them
 from a user, URL segment, tenant or query. Unknown labels still become other.

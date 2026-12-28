@@ -502,7 +502,7 @@ func TestLoadPerformanceCollector(t *testing.T) {
 		env  map[string]string
 	}{
 		{name: "raw path", env: map[string]string{routeLabelsEnvVar: "catalog,/search?q=bad"}},
-		{name: "unbounded labels", env: map[string]string{routeLabelsEnvVar: strings.Repeat("item,", 96) + "last"}},
+		{name: "unbounded labels", env: map[string]string{routeLabelsEnvVar: strings.Repeat("item,", 128) + "last"}},
 		{name: "relative timing path", env: map[string]string{nginxTimingLogEnvVar: "logs/timing.jsonl", performanceServiceIDEnvVar: "tn-api"}},
 		{name: "missing service for nginx", env: map[string]string{nginxTimingLogEnvVar: "/var/log/nginx/timing.jsonl"}},
 		{name: "missing service for postgres", env: map[string]string{postgresContainerEnvVar: "postgres"}},

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -39,20 +40,22 @@ var collectorSources = []string{
 
 // PerformanceConfig wires bounded investigation reads.
 type PerformanceConfig struct {
-	Services *store.ServiceStore
-	Store    *store.PerformanceStore
-	Metrics  *store.MetricStore
-	Deploys  *store.DeployStore
-	Now      func() time.Time
+	RouteLabels []string
+	Services    *store.ServiceStore
+	Store       *store.PerformanceStore
+	Metrics     *store.MetricStore
+	Deploys     *store.DeployStore
+	Now         func() time.Time
 }
 
 // Performance validates and correlates bounded native-source aggregates.
 type Performance struct {
-	services *store.ServiceStore
-	store    *store.PerformanceStore
-	metrics  *store.MetricStore
-	deploys  *store.DeployStore
-	now      func() time.Time
+	routeLabels []string
+	services    *store.ServiceStore
+	store       *store.PerformanceStore
+	metrics     *store.MetricStore
+	deploys     *store.DeployStore
+	now         func() time.Time
 }
 
 // PerformanceSnapshot is the aggregate used for current/comparison windows.
@@ -126,7 +129,11 @@ func NewPerformance(cfg PerformanceConfig) *Performance {
 	if now == nil {
 		now = func() time.Time { return time.Now().UTC() }
 	}
-	return &Performance{services: cfg.Services, store: cfg.Store, metrics: cfg.Metrics, deploys: cfg.Deploys, now: now}
+
+	return &Performance{
+		services: cfg.Services, store: cfg.Store, metrics: cfg.Metrics,
+		deploys: cfg.Deploys, now: now, routeLabels: cfg.RouteLabels,
+	}
 }
 
 // Summary returns current and preceding-window HTTP aggregates.
@@ -412,7 +419,9 @@ func (p *Performance) normalize(ctx context.Context, query model.PerformanceQuer
 	if !performanceSorts[query.Sort] {
 		return query, fmt.Errorf("%w: invalid sort", ErrInvalidInput)
 	}
-	if query.RouteFamily != "" && !performanceRouteFamilies[query.RouteFamily] {
+
+	if query.RouteFamily != "" && !performanceRouteFamilies[query.RouteFamily] &&
+		!slices.Contains(p.routeLabels, query.RouteFamily) {
 		return query, fmt.Errorf("%w: invalid route family", ErrInvalidInput)
 	}
 	if query.Limit == 0 {
@@ -431,6 +440,7 @@ func (p *Performance) normalize(ctx context.Context, query model.PerformanceQuer
 
 func (p *Performance) httpBuckets(ctx context.Context, query model.PerformanceQuery) ([]model.HTTPMetricBucket, error) {
 	rangeQuery := performanceRange(query, 10000)
+	rangeQuery.BrowserKind = query.BrowserKind
 	var rows []model.HTTPMetricBucket
 	var err error
 	if query.Resolution == model.PerformanceResolutionHour {

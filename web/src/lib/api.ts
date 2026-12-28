@@ -71,6 +71,7 @@ export interface PerformanceFilters {
   end?: string;
   resolution?: PerformanceResolution;
   routeFamily?: string;
+  browserKind?: 'PAGE' | 'NAV' | 'LOAD';
   sort?: PerformanceRouteSort;
   limit?: number;
 }
@@ -396,6 +397,7 @@ function performanceQuery(filters: PerformanceFilters): string {
   ) {
     params.set('route_family', filters.routeFamily.trim());
   }
+  if (filters.browserKind) params.set('browser_kind', filters.browserKind);
   if (filters.sort !== undefined && performanceSorts.has(filters.sort)) {
     params.set('sort', filters.sort);
   }

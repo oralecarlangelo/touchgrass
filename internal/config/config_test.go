@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -481,10 +482,15 @@ func TestLoadPerformanceCollector(t *testing.T) {
 			nginxTimingLogEnvVar:       "/var/log/nginx/timing.jsonl",
 			performanceServiceIDEnvVar: "tn-api",
 			performanceIntervalEnvVar:  "15s",
+			routeLabelsEnvVar:          "catalog_search,basket",
 		}
 		cfg, err := load(func(key string) string { return env[key] })
 		if err != nil {
 			t.Fatal(err)
+		}
+
+		if cfg.RouteLabels != env[routeLabelsEnvVar] {
+			t.Fatal("missing route labels")
 		}
 		if cfg.NginxTimingLog != env[nginxTimingLogEnvVar] || cfg.PerformanceServiceID != "tn-api" || cfg.PerformanceInterval != 15*time.Second {
 			t.Fatalf("performance config = %+v", cfg)
@@ -495,6 +501,8 @@ func TestLoadPerformanceCollector(t *testing.T) {
 		name string
 		env  map[string]string
 	}{
+		{name: "raw path", env: map[string]string{routeLabelsEnvVar: "catalog,/search?q=bad"}},
+		{name: "unbounded labels", env: map[string]string{routeLabelsEnvVar: strings.Repeat("item,", 128) + "last"}},
 		{name: "relative timing path", env: map[string]string{nginxTimingLogEnvVar: "logs/timing.jsonl", performanceServiceIDEnvVar: "tn-api"}},
 		{name: "missing service for nginx", env: map[string]string{nginxTimingLogEnvVar: "/var/log/nginx/timing.jsonl"}},
 		{name: "missing service for postgres", env: map[string]string{postgresContainerEnvVar: "postgres"}},

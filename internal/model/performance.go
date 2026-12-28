@@ -196,10 +196,11 @@ type ContainerEvent struct {
 
 // PerformanceRange bounds aggregate reads.
 type PerformanceRange struct {
-	ServiceID string
-	Start     time.Time
-	End       time.Time
-	Limit     int
+	BrowserKind string
+	ServiceID   string
+	Start       time.Time
+	End         time.Time
+	Limit       int
 }
 
 // Performance query resolutions.
@@ -212,6 +213,7 @@ const (
 // PerformanceQuery is the bounded investigation filter shared by the global
 // and service-scoped APIs.
 type PerformanceQuery struct {
+	BrowserKind string
 	ServiceID   string
 	Start       time.Time
 	End         time.Time

@@ -358,10 +358,11 @@ func runServe(args []string) error {
 		services: serviceStore, docker: dockerClient, db: db, cfg: cfg, logger: logger,
 	}
 	performance := service.NewPerformance(service.PerformanceConfig{
-		Services: serviceStore,
-		Store:    store.NewPerformanceStore(db),
-		Metrics:  store.NewMetricStore(db),
-		Deploys:  deployStore,
+		RouteLabels: strings.Split(cfg.RouteLabels, ","),
+		Services:    serviceStore,
+		Store:       store.NewPerformanceStore(db),
+		Metrics:     store.NewMetricStore(db),
+		Deploys:     deployStore,
 	})
 	audit := service.NewAudit(serviceStore, store.NewAuditStore(db))
 	sampler := newSampler(wiring, performance, audit)
@@ -687,7 +688,9 @@ func newPerformanceCollector(ctx context.Context, wiring serveWiring) (*service.
 		if err != nil && !errors.Is(err, store.ErrCollectorCursorNotFound) {
 			return nil, fmt.Errorf("loading nginx collector cursor: %w", err)
 		}
-		config.HTTP = nginxlog.NewTailer(wiring.cfg.NginxTimingLog, nginxlog.Parser{}, "nginx", cursor)
+
+		parser := nginxlog.Parser{RouteLabels: strings.Split(wiring.cfg.RouteLabels, ",")}
+		config.HTTP = nginxlog.NewTailer(wiring.cfg.NginxTimingLog, parser, "nginx", cursor)
 	}
 	return service.NewPerformanceCollector(config), nil
 }

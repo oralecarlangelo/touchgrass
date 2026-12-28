@@ -34,6 +34,7 @@ import { DetailsPanel, PanelError } from '../performance/PerformancePanel.tsx';
 import PerformanceSummary, {
   PerformanceSummarySkeleton,
 } from '../performance/PerformanceSummary.tsx';
+import BrowserLoads from '@/components/performance/BrowserLoads.tsx';
 import RouteTable from '../performance/RouteTable.tsx';
 import {
   fetchMetrics,
@@ -288,7 +289,7 @@ export default function PerformanceTab({
   const readMetrics = useCallback((signal: AbortSignal) => fetchMetrics(serviceId, signal), [serviceId]);
   const readSummary = useCallback((signal: AbortSignal) => fetchPerformanceSummary(filters, signal), [filters]);
   const readTimeline = useCallback((signal: AbortSignal) => fetchPerformanceTimeline(filters, signal), [filters]);
-  const readRoutes = useCallback((signal: AbortSignal) => fetchPerformanceRoutes(filters, signal), [filters]);
+  const readRoutes = useCallback((signal: AbortSignal) => fetchPerformanceRoutes({ ...filters, limit: 100 }, signal), [filters]);
   const readPostgres = useCallback((signal: AbortSignal) => fetchPerformancePostgres(filters, signal), [filters]);
   const readRedis = useCallback((signal: AbortSignal) => fetchPerformanceRedis(filters, signal), [filters]);
 
@@ -361,7 +362,8 @@ export default function PerformanceTab({
         {timeline.loading && timeline.data === null && <p role="status">Loading timeline…</p>}
         {timeline.data !== null && <CorrelationTimeline timeline={timeline.data} />}
       </DetailsPanel>
-      <DetailsPanel title="HTTP routes" description="Find slow route families" onChange={setRoutesOpen}>
+      <BrowserLoads filters={filters} scope={scope} enabled={hasService} refresh={windowEnd} onUnauthorized={onUnauthorized} />
+      <DetailsPanel title="HTTP routes" description="Compare total time, slow responses and errors" onChange={setRoutesOpen}>
         <PanelError name="HTTP routes" error={routes.error} retry={routes.retry} />
         {routes.loading && routes.data === null && <p role="status">Loading routes…</p>}
         {routes.data !== null && <RouteTable routes={routes.data} />}

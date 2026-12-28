@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -90,6 +91,7 @@ const (
 	sqliteBackupKeepEnvVar               = "TOUCHGRASS_SQLITE_BACKUP_KEEP"
 	retentionPerformanceEnvVar           = "TOUCHGRASS_RETENTION_PERFORMANCE"
 	retentionPerformanceHourlyEnvVar     = "TOUCHGRASS_RETENTION_PERFORMANCE_HOURLY"
+	routeLabelsEnvVar                    = "TOUCHGRASS_ROUTE_LABELS"
 	nginxTimingLogEnvVar                 = "TOUCHGRASS_NGINX_TIMING_LOG"
 	performanceServiceIDEnvVar           = "TOUCHGRASS_PERFORMANCE_SERVICE_ID"
 	performanceIntervalEnvVar            = "TOUCHGRASS_PERFORMANCE_INTERVAL"
@@ -192,6 +194,8 @@ type Config struct {
 	// NginxTimingLog is an absolute path to the dedicated privacy-safe JSONL
 	// source. Empty disables only the Nginx collector.
 	NginxTimingLog string
+	// RouteLabels is an operator-reviewed CSV of additional fixed labels, never raw paths.
+	RouteLabels string
 	// PerformanceServiceID attaches native source aggregates to one known
 	// service. Runtime wiring verifies that the service exists.
 	PerformanceServiceID string
@@ -279,6 +283,7 @@ type storageConfig struct {
 }
 
 type performanceConfig struct {
+	routeLabels                   string
 	postgresAddress, redisAddress string
 	redisTLS                      bool
 	nginxTimingLog                string
@@ -385,6 +390,7 @@ func load(getenv func(string) string) (Config, error) {
 		RetentionPerformance:       storage.retentionPerformance,
 		RetentionPerformanceHourly: storage.retentionPerformanceHourly,
 		NginxTimingLog:             performance.nginxTimingLog,
+		RouteLabels:                performance.routeLabels,
 		PerformanceServiceID:       performance.serviceID,
 		PostgresAddress:            performance.postgresAddress, RedisAddress: performance.redisAddress, RedisTLS: performance.redisTLS,
 		PerformanceInterval:           performance.interval,
@@ -413,9 +419,33 @@ func loadSecurityEvents(getenv func(string) string) (securityEventConfig, error)
 	return securityEventConfig{path: path, serviceID: serviceID, interval: interval}, nil
 }
 
+func validateRouteLabels(labels string) error {
+	if labels == "" {
+		return nil
+	}
+
+	if strings.Count(labels, ",") >= 128 {
+		return fmt.Errorf("%s allows at most 128 labels", routeLabelsEnvVar)
+	}
+
+	valid := regexp.MustCompile("^[a-z][a-z0-9_]{0,39}$")
+	for label := range strings.SplitSeq(labels, ",") {
+		if !valid.MatchString(label) {
+			return fmt.Errorf("invalid fixed label in %s", routeLabelsEnvVar)
+		}
+	}
+
+	return nil
+}
+
 func loadPerformance(getenv func(string) string, database databaseConfig) (performanceConfig, error) {
 	interval, err := parseDuration(getenv, performanceIntervalEnvVar, defaultPerformanceInterval)
 	if err != nil {
+		return performanceConfig{}, err
+	}
+
+	labels := getenv(routeLabelsEnvVar)
+	if err := validateRouteLabels(labels); err != nil {
 		return performanceConfig{}, err
 	}
 
@@ -443,7 +473,10 @@ func loadPerformance(getenv func(string) string, database databaseConfig) (perfo
 		return performanceConfig{}, fmt.Errorf("%s is required when a performance source is enabled", performanceServiceIDEnvVar)
 	}
 
-	return performanceConfig{postgresAddress: pg, redisAddress: redis, redisTLS: tls == "on", nginxTimingLog: path, serviceID: serviceID, interval: interval}, nil
+	return performanceConfig{
+		postgresAddress: pg, redisAddress: redis, redisTLS: tls == "on",
+		nginxTimingLog: path, serviceID: serviceID, interval: interval, routeLabels: labels,
+	}, nil
 }
 
 // loadStorage validates bounded SQLite maintenance settings.

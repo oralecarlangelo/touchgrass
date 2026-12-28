@@ -2063,10 +2063,66 @@ export async function rollbackEnvRevision(
   );
 }
 
+export interface StorageCapacity {
+  status: 'ok' | 'warning' | 'blocked' | 'unknown';
+  stale: boolean;
+  sampled_at: string | null;
+  total_bytes: number | null;
+  free_bytes: number | null;
+  floor_bytes: number | null;
+  warning_bytes: number | null;
+  growth_bytes_per_day: number | null;
+  hours_to_floor: number | null;
+  history: { sampled_at: string; free_bytes: number }[];
+}
+
+export interface BackupStorage {
+  available: boolean;
+  raw_count: number;
+  raw_bytes: number;
+  archive_count: number;
+  archive_bytes: number;
+  keep_raw: number;
+  compression_enabled: boolean;
+  latest_at?: string;
+  over_retention: number;
+}
+
+export interface StorageApplication {
+  name: string;
+  containers: number;
+  volumes: number;
+  writable_bytes: number;
+  volume_bytes: number;
+  unknown_sizes: number;
+}
+
+export interface StorageCleanup {
+  protected_images: number;
+  dangling_images: number;
+  dangling_bytes: number;
+  cache_bytes: number;
+  cache_budget_bytes: number;
+  cache_review_bytes: number;
+  cache_review_count: number;
+  unknown_sizes: number;
+}
+
+export interface StorageAdmission {
+  status: 'ready' | 'busy' | 'blocked' | 'unknown';
+  reason: 'disk' | 'memory' | 'cpu' | 'active' | 'unknown' | '';
+  enforced: boolean;
+}
+
 export interface StorageUsage {
+ applications?: StorageApplication[];
+ cleanup?: StorageCleanup | null;
+ admission?: StorageAdmission;
+ capacity?: StorageCapacity;
+ backups?: BackupStorage;
  sampled_at: string;
  image_layers_bytes: number | null;
- entries: { id: string; name: string; kind: string; size_bytes: number | null; status: string }[];
+ entries: { id: string; name: string; kind: string; size_bytes: number | null; status: string; project?: string }[];
  freshness: ServiceFreshness;
  /** Parts not measured in the last collection; older servers omit it. */
  missing?: StoragePart[] | null;

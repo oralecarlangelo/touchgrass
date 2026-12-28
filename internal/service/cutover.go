@@ -36,6 +36,8 @@ type Runner func(ctx context.Context, dir, script string, args []string, emit fu
 
 // CutoverConfig wires a Cutover.
 type CutoverConfig struct {
+	DeployGuard   bool
+	HostSnapshot  func(fresh bool) model.SystemSnapshot
 	Services      *store.ServiceStore
 	Docker        docker.Lister
 	Deploys       *Deploys
@@ -54,6 +56,8 @@ type CutoverConfig struct {
 // for blue-green cutovers, rollbacks, and recreate deploys. Strategy
 // differences end at resolution; execution is strategy-agnostic.
 type Cutover struct {
+	deployGuard   bool
+	hostSnapshot  func(fresh bool) model.SystemSnapshot
 	services      *store.ServiceStore
 	docker        docker.Lister
 	deploys       *Deploys
@@ -99,6 +103,7 @@ func NewCutover(cfg CutoverConfig) *Cutover {
 	}
 
 	return &Cutover{
+		deployGuard: cfg.DeployGuard, hostSnapshot: cfg.HostSnapshot,
 		services:      cfg.Services,
 		docker:        cfg.Docker,
 		deploys:       cfg.Deploys,
@@ -244,7 +249,7 @@ func (c *Cutover) beginRollback(
 		return "", err
 	}
 
-	if err := c.claimRun(def.ID); err != nil {
+	if err := c.claimOperation(def.ID, true); err != nil {
 		return "", err
 	}
 
@@ -310,7 +315,7 @@ type recreateLaunch struct {
 
 // launchRecreate claims the run and starts the async recreate operation.
 func (c *Cutover) launchRecreate(ctx context.Context, launch recreateLaunch) (string, error) {
-	if err := c.claimRun(launch.def.ID); err != nil {
+	if err := c.claimOperation(launch.def.ID, launch.deployType == model.DeployRollback); err != nil {
 		return "", err
 	}
 
@@ -333,16 +338,7 @@ func (c *Cutover) launchRecreate(ctx context.Context, launch recreateLaunch) (st
 
 // claimRun marks a service as running, rejecting concurrent operations.
 func (c *Cutover) claimRun(serviceID string) error {
-	c.mutex.Lock()
-	defer c.mutex.Unlock()
-
-	if c.runs[serviceID] {
-		return fmt.Errorf("%w: deploy already running for %q", ErrConflict, serviceID)
-	}
-
-	c.runs[serviceID] = true
-
-	return nil
+	return c.claimOperation(serviceID, false)
 }
 
 // Active reports whether a deploy run is in flight for a service.

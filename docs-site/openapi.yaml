@@ -1640,17 +1640,89 @@ paths:
       x-touchgrass-scope: fleet
       operationId: storageUsage
       tags: [system]
-      summary: Docker storage accounting with unknown sizes preserved
+      summary: Host capacity, deployment readiness, snapshots and Docker storage
       description: >-
-        Collected per part (images, volumes, build_cache, containers). `missing`
-        lists parts not measured in the last collection (previous values are
-        kept when known); `freshness.complete` is false when any part failed and
-        `freshness.last_error_category` is `timeout`, `permission_denied` or
-        `collection_failed`. `freshness.observed_at` is set when at least one
-        part succeeded.
+        Images, build cache and containers are collected before volumes.
+        A partial report sets `freshness.complete` to false and lists unavailable
+        parts in `missing`. When only volumes are missing, application figures
+        cover writable layers only. Use `writable_bytes` and omit volume totals.
+        No error category means measurement is still in progress. A failed
+        part reports `timeout`, `permission_denied` or `collection_failed`.
+        `freshness.observed_at` is set when at least one part succeeded.
       responses:
         '200':
-          description: Storage result. See docs/storage-management.md for fields and limits.
+          description: Cached fleet report. Fresh image and cache estimates remain available if only volumes are missing.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sampled_at: {type: string, format: date-time}
+                  freshness: {type: object}
+                  missing: {type: array, items: {type: string}}
+                  entries: {type: array, items: {type: object}}
+                  image_layers_bytes: {type: [integer, 'null']}
+                  capacity:
+                    type: object
+                    description: Host filesystem observations independent of Docker. Estimates require 24 hours of data.
+                    properties:
+                      status: {type: string, enum: [ok, warning, blocked, unknown]}
+                      stale: {type: boolean}
+                      sampled_at: {type: [string, 'null'], format: date-time}
+                      total_bytes: {type: [integer, 'null']}
+                      free_bytes: {type: [integer, 'null']}
+                      floor_bytes: {type: [integer, 'null']}
+                      warning_bytes: {type: [integer, 'null']}
+                      growth_bytes_per_day: {type: [number, 'null']}
+                      hours_to_floor: {type: [number, 'null']}
+                      history:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            sampled_at: {type: string, format: date-time}
+                            free_bytes: {type: integer}
+                  admission:
+                    type: object
+                    properties:
+                      status: {type: string, enum: [ready, blocked, busy, unknown]}
+                      reason: {type: string, enum: ['', disk, memory, cpu, active, unknown]}
+                      enforced: {type: boolean}
+                  backups:
+                    type: object
+                    properties:
+                      available: {type: boolean}
+                      latest_at: {type: string, format: date-time}
+                      raw_count: {type: integer}
+                      raw_bytes: {type: integer}
+                      archive_count: {type: integer}
+                      archive_bytes: {type: integer}
+                      keep_raw: {type: integer}
+                      over_retention: {type: integer}
+                      compression_enabled: {type: boolean}
+                  applications:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name: {type: string}
+                        volumes: {type: integer}
+                        containers: {type: integer}
+                        volume_bytes: {type: integer}
+                        writable_bytes: {type: integer}
+                        unknown_sizes: {type: integer}
+                  cleanup:
+                    type: object
+                    description: Advisory estimates only. Shared storage can overlap. No cache is removed.
+                    properties:
+                      protected_images: {type: integer}
+                      dangling_images: {type: integer}
+                      dangling_bytes: {type: integer}
+                      cache_bytes: {type: integer}
+                      cache_budget_bytes: {type: integer}
+                      cache_review_bytes: {type: integer}
+                      cache_review_count: {type: integer}
+                      unknown_sizes: {type: integer}
         '403':
           description: Required fleet capability or bucket write permission is missing.
   /storage/buckets:
@@ -3884,7 +3956,7 @@ components:
         size_bytes: { type: integer }
         created_at: { type: string, format: date-time }
         containers: { type: integer }
-        dangling: { type: boolean, description: No real repo:tag name }
+        dangling: { type: boolean, description: "No real repo:tag name" }
         in_use: { type: boolean, description: containers > 0 }
     ImageChange:
       type: object

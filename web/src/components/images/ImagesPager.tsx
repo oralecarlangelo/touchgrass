@@ -35,7 +35,7 @@ export default function ImagesPager({
   return (
     <nav aria-label="Image pages" className="flex flex-wrap items-center justify-between gap-3 pt-3 text-sm">
       <p className="text-muted-foreground" aria-live="polite">{showingText(page, perPage, total)}</p>
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Label htmlFor="image-per-page" className="text-muted-foreground font-normal">Rows per page</Label>
         <Select value={String(perPage)} onValueChange={(value) => onPerPage(Number(value))}>
           <SelectTrigger id="image-per-page" size="sm" className="w-20">

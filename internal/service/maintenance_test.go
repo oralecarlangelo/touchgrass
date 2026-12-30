@@ -338,3 +338,108 @@ func TestMaintenanceReusesRecentSQLiteBackupAfterRestart(t *testing.T) {
 		t.Fatalf("backup destinations = %v, want recent snapshot reused", backupper.destinations)
 	}
 }
+
+type scheduledBackupFunc func(string) error
+
+func (f scheduledBackupFunc) Backup(_ context.Context, path string) error {
+	return f(path)
+}
+
+func TestMaintenanceRequiresBoundedBackupProgress(t *testing.T) {
+	t.Parallel()
+
+	start := time.Date(2026, 12, 1, 1, 0, 0, 0, time.UTC)
+	clock := &maintenanceClockStub{now: start}
+	m := NewMaintenance(MaintenanceConfig{
+		Store: &maintenanceStoreStub{}, Clock: clock, BackupDir: t.TempDir(), Logger: slog.New(slog.DiscardHandler),
+	})
+	m.backupper = scheduledBackupFunc(func(path string) error {
+		clock.advance(11 * time.Minute)
+
+		if !m.Status().Stale {
+			t.Error("snapshot without any output kept scheduler healthy")
+		}
+
+		if err := os.WriteFile(path, []byte("snapshot"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := os.Chtimes(path, clock.Now(), clock.Now()); err != nil {
+			t.Fatal(err)
+		}
+
+		if status := m.Status(); status.Stale || !status.LastSuccessAt.Equal(start) {
+			t.Errorf("progressing snapshot status = %+v", status)
+		}
+
+		clock.advance(11 * time.Minute)
+
+		if !m.Status().Stale {
+			t.Error("stalled snapshot kept scheduler healthy")
+		}
+
+		clock.advance(maxBackupGrace - 22*time.Minute + time.Second)
+
+		if err := os.Chtimes(path, clock.Now(), clock.Now()); err != nil {
+			t.Fatal(err)
+		}
+
+		if !m.Status().Stale {
+			t.Error("progress extended health past the hard limit")
+		}
+
+		return errors.New("snapshot failed")
+	})
+
+	if m.runOnce(t.Context()) {
+		t.Error("failed snapshot requested immediate retry")
+	}
+
+	if status := m.Status(); status.LastError != "snapshot failed" || !status.Stale {
+		t.Errorf("failure was masked: %+v", status)
+	}
+}
+
+func TestMaintenanceCatchesUpAfterLongBackup(t *testing.T) {
+	t.Parallel()
+
+	start := time.Date(2026, 12, 1, 1, 0, 0, 0, time.UTC)
+	clock := &maintenanceClockStub{now: start}
+	store := &maintenanceStoreStub{}
+	m := NewMaintenance(MaintenanceConfig{
+		Store: store, Clock: clock, BackupDir: t.TempDir(), Logger: slog.New(slog.DiscardHandler),
+		Backupper: scheduledBackupFunc(func(string) error {
+			clock.advance(12 * time.Minute)
+
+			return nil
+		}),
+	})
+
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+
+	var calls int
+
+	store.duringRun = func() {
+		calls++
+		if calls == 2 {
+			cancel()
+
+			if status := m.Status(); status.Stale || !status.LastSuccessAt.Equal(start) {
+				t.Errorf("catch-up status = %+v", status)
+			}
+
+			clock.advance(11 * time.Minute)
+
+			if !m.Status().Stale {
+				t.Error("stalled catch-up stayed healthy")
+			}
+		}
+	}
+
+	m.Run(ctx)
+
+	if calls != 2 || !m.Status().LastSuccessAt.Equal(clock.Now()) {
+		t.Errorf("expected two successful sweeps without a timer tick, got %d, status = %+v", calls, m.Status())
+	}
+}

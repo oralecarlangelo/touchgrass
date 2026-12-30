@@ -213,10 +213,10 @@ const (
 	maxHistoryPoints    = 1500
 )
 
-// sampleFleet records one row per container plus one host row. Managed
+// sampleFleet records one row per container. Managed
 // containers match their service owners; every other container samples
 // as unmanaged. Only a broken service config fails the cycle — per
-// container and host failures log and skip.
+// container failures log and skip.
 func (s *Sampler) sampleFleet(
 	ctx context.Context,
 	defs []model.Service,
@@ -274,8 +274,6 @@ func (s *Sampler) sampleFleet(
 		s.logger.Warn("fleet insert failed", "samples", len(samples), "error", err)
 	}
 
-	s.sampleHost(ctx, now)
-
 	return nil
 }
 
@@ -293,6 +291,8 @@ func (s *Sampler) sampleHost(ctx context.Context, now time.Time) {
 		DiskTotal:  diskTotal,
 		Load1:      hostLoad1(),
 	}
+
+	s.observeCapacity(ctx, sample)
 
 	if err := s.fleet.InsertHost(ctx, sample); err != nil {
 		s.logger.Warn("host sample insert failed", "error", err)

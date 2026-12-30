@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useMemo, useRef, useState } from 'react';
+import { Boxes, ChevronDown, FolderOpen, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
@@ -20,6 +21,7 @@ import RemoveTagDialog from './images/RemoveTagDialog.tsx';
 import type { ImageActionHandler, ImageActionKind } from './images/ImageRow.tsx';
 import { nextImageQuery, parseImageQuery, writeImageQuery } from './images/image-query.ts';
 import { useImagesPage } from './images/use-images-page.ts';
+import { timeAgo, formatTime } from '@/lib/format.ts';
 import { snapshotHeartbeat } from '@/lib/heartbeat.ts';
 import type { ImageQuery, ImageSort, ImageView } from '@/lib/api.ts';
 import { useLocationHash } from '@/lib/use-location-hash.ts';
@@ -45,6 +47,7 @@ export default function ImagesScreen({
   const [action, setAction] = useState<OpenAction | null>(null);
   const [actionOpen, setActionOpen] = useState(false);
   const [pruneOpen, setPruneOpen] = useState(false);
+  const pruneTrigger = useRef<HTMLButtonElement>(null);
   const [revision, setRevision] = useState(0);
   const dialogOpen = useRef(false);
   dialogOpen.current = actionOpen || pruneOpen;
@@ -87,6 +90,7 @@ export default function ImagesScreen({
   const summary = data?.summary ?? null;
   const freshness = data?.freshness ?? null;
   const hasSample = freshness?.observed_at != null;
+  const canPrune = hasSample && !error && !freshness?.stale && freshness?.complete !== false && !!summary?.dangling_count;
   const images = data?.images ?? null;
   const dialogProps = {
     onDone: (message: string) => void finish(message),
@@ -96,27 +100,48 @@ export default function ImagesScreen({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-lg font-semibold tracking-tight">Storage management</h1>
-        {isAdmin && data && showDocker && (
-          <Button
-            variant="destructive"
-            size="sm"
-            className="ml-auto"
-            title={leftoverExplanation}
-            disabled={summary === null || summary.dangling_count === 0}
-            onClick={() => setPruneOpen(true)}
-          >
-            Clear leftovers ({summary?.dangling_count ?? 0})
-          </Button>
-        )}
-      </div>
-
       <StoragePanel revision={revision} onUnauthorized={onUnauthorized} />
+      {isAdmin && (
+        <details className="group rounded-xl border bg-card" onToggle={(event) => setBucketsOpen(event.currentTarget.open)}>
+          <summary className="flex cursor-pointer list-none items-center gap-2 rounded-xl px-4 py-3 text-sm font-medium focus-visible:ring-2 focus-visible:ring-ring">
+            <FolderOpen className="size-4 text-chart-1" aria-hidden />Browse object storage
+            <ChevronDown className="ml-auto size-4 group-open:rotate-180" aria-hidden />
+          </summary>
+          {bucketsOpen && (
+            <ScreenErrorBoundary title="Couldn’t load bucket browsing">
+              <Suspense fallback={<p className="p-4 text-sm" role="status">Loading buckets…</p>}>
+                <BucketManager onUnauthorized={onUnauthorized} />
+              </Suspense>
+            </ScreenErrorBoundary>
+          )}
+        </details>
+      )}
       {showDocker && (
         <>
-          <h2 className="text-lg font-semibold">Docker images</h2>
-          {freshness !== null && (
+          <div className="flex flex-wrap items-center gap-3">
+            <h2 className="flex items-center gap-2 text-base font-semibold">
+              <Boxes className="size-4" aria-hidden />Docker images
+            </h2>
+            {freshness?.observed_at && snapshotHeartbeat(freshness) === 'current' && (
+              <time className="text-xs text-muted-foreground" title={formatTime(freshness.observed_at)} dateTime={freshness.observed_at}>
+                {timeAgo(freshness.observed_at)}
+              </time>
+            )}
+            {isAdmin && data && (
+              <Button
+                ref={pruneTrigger}
+                variant="outline"
+                size="sm"
+                className="ml-auto"
+                title={leftoverExplanation}
+                disabled={!canPrune}
+                onClick={() => setPruneOpen(true)}
+              >
+                <Trash2 aria-hidden />Clear leftovers ({summary?.dangling_count ?? 0})
+              </Button>
+            )}
+          </div>
+          {freshness !== null && snapshotHeartbeat(freshness) !== 'current' && (
             <HeartbeatStatus
               label="Docker image heartbeat"
               state={snapshotHeartbeat(freshness)}
@@ -130,11 +155,10 @@ export default function ImagesScreen({
             />
           )}
           {error !== null && <ErrorState title="Couldn't load images" message={error} onRetry={() => void reload()} />}
-          <ImageSummaryCards summary={summary} hasSample={hasSample} />
-          <p className="text-muted-foreground text-sm">{leftoverExplanation} Sizes are estimates; images share parts, so deleting one may free less space.</p>
 
           <Card>
-            <CardContent className="space-y-3 pt-4">
+            <CardContent className="min-w-0 space-y-4">
+              <ImageSummaryCards summary={summary} hasSample={hasSample} />
               <ImagesToolbar
                 search={query.q}
                 status={query.status}
@@ -178,19 +202,6 @@ export default function ImagesScreen({
         </>
       )}
 
-      {isAdmin && (
-        <details className="rounded-lg border" onToggle={(event) => setBucketsOpen(event.currentTarget.open)}>
-          <summary className="cursor-pointer p-4 text-sm font-medium">Browse object storage</summary>
-          {bucketsOpen && (
-            <ScreenErrorBoundary title="Couldn’t load bucket browsing">
-              <Suspense fallback={<p className="p-4 text-sm" role="status">Loading buckets…</p>}>
-                <BucketManager onUnauthorized={onUnauthorized} />
-              </Suspense>
-            </ScreenErrorBoundary>
-          )}
-        </details>
-      )}
-
       <ImageDetailsDialog
         image={action?.image ?? null}
         open={showDocker && actionOpen && action?.kind === 'details'}
@@ -205,10 +216,10 @@ export default function ImagesScreen({
           <PruneLeftoverDialog
             count={summary?.dangling_count ?? 0}
             bytes={summary?.dangling_bytes ?? 0}
-            open={pruneOpen}
+            open={pruneOpen && canPrune}
             onOpenChange={setPruneOpen}
             {...dialogProps}
-            returnFocus={undefined}
+            returnFocus={() => pruneTrigger.current?.focus()}
           />
         </>
       )}

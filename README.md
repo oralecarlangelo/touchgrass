@@ -106,7 +106,10 @@ Environment only (no config file):
 | `TOUCHGRASS_MAINTENANCE_INTERVAL`    | `5m`               | Bounded SQLite retention/checkpoint cadence            |
 | `TOUCHGRASS_SQLITE_MAX_BYTES`        | `4294967296`       | SQLite storage budget                                  |
 | `TOUCHGRASS_SQLITE_BACKUP_DIR`       | `./backups/sqlite` | Online SQLite snapshot directory                       |
-| `TOUCHGRASS_SQLITE_BACKUP_KEEP`      | `14`                | Newest online SQLite snapshots retained                |
+| `TOUCHGRASS_SQLITE_BACKUP_KEEP`      | `14`                | Raw copies retained in classic mode, archive review threshold in compression mode |
+| `TOUCHGRASS_SQLITE_BACKUP_COMPRESS` | `false` | Verify and compress old SQLite snapshots, preserving the newest three raw copies |
+| `TOUCHGRASS_DEPLOY_GUARD` | `false` | Serialize local deploys and check disk, CPU and memory before launch |
+| `TOUCHGRASS_BUILD_CACHE_BUDGET_BYTES` | `10737418240` | Advisory Docker build cache budget in bytes. See [Storage management](docs/storage-management.md) |
 | `TOUCHGRASS_RETENTION_PERFORMANCE`   | `168h`             | Minute performance aggregate max age                   |
 | `TOUCHGRASS_RETENTION_PERFORMANCE_HOURLY` | `720h`        | Hourly performance aggregate max age                   |
 | `TOUCHGRASS_RETENTION_SECURITY_OBSERVATIONS` | `24h`     | Raw security transition max age                        |

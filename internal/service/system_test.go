@@ -114,6 +114,12 @@ func TestSystemPruneImages(t *testing.T) {
 		t.Errorf("PruneImages() = %+v, want 3/1024", got)
 	}
 
+	querier.pruneErr = docker.ErrPruneProtected
+
+	if _, err := testSystem(t, querier).PruneImages(t.Context()); !errors.Is(err, ErrConflict) {
+		t.Fatalf("protected prune error = %v, want conflict", err)
+	}
+
 	querier.pruneErr = errors.New("daemon down")
 
 	if _, err := testSystem(t, querier).PruneImages(context.Background()); err == nil {

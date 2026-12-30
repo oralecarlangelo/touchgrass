@@ -90,6 +90,7 @@ type Sampler struct {
 	spikes               map[int64]map[int64]bool
 	cpuMu                sync.Mutex
 	cpuLast              *cpuSample
+	capacity             capacityCache
 }
 
 // breachState tracks one rule's ongoing breach episode.
@@ -166,12 +167,11 @@ func (s *Sampler) sample(ctx context.Context) {
 	// helper remains for focused compatibility tests, but is not scheduled.
 }
 
-// collect records one sample per managed container, then the fleet and
-// host samples.
+// collect records host telemetry first, then managed and fleet samples.
 func (s *Sampler) collect(ctx context.Context) error {
+	// Host telemetry remains available even when listing containers fails.
+	s.sampleHost(ctx, time.Now().UTC())
 	if s.disableDockerPolling {
-		s.sampleHost(ctx, time.Now().UTC())
-
 		return nil
 	}
 

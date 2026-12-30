@@ -364,6 +364,8 @@ func runServe(args []string) error {
 		Metrics:     store.NewMetricStore(db),
 		Deploys:     deployStore,
 	})
+
+	dockerClient.SetCacheBudget(cfg.BuildCacheBudgetBytes)
 	audit := service.NewAudit(serviceStore, store.NewAuditStore(db))
 	sampler := newSampler(wiring, performance, audit)
 	deploys := service.NewDeploys(serviceStore, deployStore).WithAudit(audit)
@@ -399,6 +401,7 @@ func runServe(args []string) error {
 		return err
 	}
 	cutover := service.NewCutover(service.CutoverConfig{
+		DeployGuard: cfg.DeployGuard, HostSnapshot: sys.DeploymentHost,
 		Services:      serviceStore,
 		Docker:        dockerClient,
 		Deploys:       deploys,
@@ -618,6 +621,7 @@ func newMaintenance(db *store.DB, cfg config.Config, logger *slog.Logger) *servi
 	return service.NewMaintenance(service.MaintenanceConfig{
 		Store: store.NewMaintenanceStore(db), Backupper: db,
 		Interval: cfg.MaintenanceInterval, BackupDir: cfg.SQLiteBackupDir, BackupKeep: cfg.SQLiteBackupKeep,
+		BackupCompress: cfg.SQLiteBackupCompress, DatabasePath: cfg.DB,
 		Policy: model.MaintenancePolicy{
 			BatchSize: model.MaximumMaintenanceBatch, MaxBytes: cfg.SQLiteMaxBytes,
 			CatchUpBatches:         model.MaximumCatchUpBatches,

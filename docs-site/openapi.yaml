@@ -883,13 +883,16 @@ paths:
       x-touchgrass-scope: service
       operationId: listMetrics
       tags: [services]
-      summary: Container samples, oldest first
+      summary: Most recent container samples in chronological order
       parameters:
         - $ref: '#/components/parameters/ServicePath'
         - name: since
           in: query
           schema: { type: string, format: date-time }
-        - $ref: '#/components/parameters/Limit'
+        - name: limit
+          in: query
+          description: Keep the newest samples across containers after applying the time filter.
+          schema: { type: integer, minimum: 1, maximum: 10000, default: 100 }
       responses:
         '200':
           description: Samples

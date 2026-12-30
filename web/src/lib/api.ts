@@ -550,10 +550,13 @@ export async function deleteService(serviceId: string): Promise<void> {
   await request<undefined>(`/api/services/${encodeURIComponent(serviceId)}`, { method: 'DELETE' });
 }
 
-export async function fetchMetrics(serviceId: string, signal?: AbortSignal): Promise<Metric[]> {
+export const METRIC_LIMIT = 10_000;
+
+export async function fetchMetrics(serviceId: string, since: string, signal?: AbortSignal): Promise<Metric[]> {
+  const query = new URLSearchParams({ since, limit: String(METRIC_LIMIT) });
   const body = await request<MetricsResponse>(
-    `/api/services/${encodeURIComponent(serviceId)}/metrics?limit=100`,
-    { signal },
+    `/api/services/${encodeURIComponent(serviceId)}/metrics?${query}`,
+    { signal, cache: 'no-store' },
   );
 
   return body.metrics ?? [];

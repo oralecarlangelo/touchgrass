@@ -37,6 +37,7 @@ import PerformanceSummary, {
 import BrowserLoads from '@/components/performance/BrowserLoads.tsx';
 import RouteTable from '../performance/RouteTable.tsx';
 import {
+  METRIC_LIMIT,
   fetchMetrics,
   fetchPerformancePostgres,
   fetchPerformanceRedis,
@@ -46,6 +47,7 @@ import {
   type Metric,
   type PerformanceFilters,
 } from '@/lib/api.ts';
+import { containerSeries, latestByContainer, memPercent, seriesSummary } from '@/lib/container-metrics.ts';
 import { formatBytes, formatDuration } from '@/lib/format.ts';
 import { runtimeSampleStale } from '@/lib/heartbeat.ts';
 import { investigationHref } from '@/lib/investigation.ts';
@@ -62,39 +64,7 @@ const ranges = [
   { hours: 24, label: '24h' },
 ] as const;
 
-function latestByContainer(metrics: Metric[]): Metric[] {
-  const latest = new Map<string, Metric>();
-
-  for (const metric of metrics) {
-    const current = latest.get(metric.container_name);
-
-    if (current === undefined || metric.sampled_at > current.sampled_at) {
-      latest.set(metric.container_name, metric);
-    }
-  }
-
-  return [...latest.values()];
-}
-
-function memPercent(metric: Metric): number | null {
-  if (metric.mem_limit === 0) {
-    return null;
-  }
-
-  return (metric.mem_bytes / metric.mem_limit) * 100;
-}
-
-function shortTime(value: string): string {
-  const parsed = new Date(value);
-
-  if (Number.isNaN(parsed.getTime())) {
-    return value;
-  }
-
-  return parsed.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-}
-
-function selectedFilters(serviceId: string, hours: number, windowEnd: number): PerformanceFilters {
+function selectedFilters(serviceId: string, hours: number, windowEnd: number) {
   const end = new Date(windowEnd);
   const start = new Date(end.getTime() - hours * 60 * 60 * 1000);
 
@@ -105,7 +75,7 @@ function selectedFilters(serviceId: string, hours: number, windowEnd: number): P
     resolution: 'auto',
     sort: 'p95_ms',
     limit: 50,
-  };
+  } satisfies PerformanceFilters;
 }
 
 function ContainerMetrics({ metrics, stale, asOf }: { metrics: Metric[] | null; stale: boolean; asOf: number }) {
@@ -114,47 +84,8 @@ function ContainerMetrics({ metrics, stale, asOf }: { metrics: Metric[] | null; 
     () => [...new Set((metrics ?? []).map((metric) => metric.container_name))].sort(),
     [metrics],
   );
-  const series = useMemo(() => {
-    const maximum = container === ':max';
-    const rows = (metrics ?? [])
-      .filter((metric) => container === 'all' || maximum || metric.container_name === container)
-      .sort((left, right) => left.sampled_at.localeCompare(right.sampled_at));
-
-    if (container !== 'all' && !maximum) {
-      return rows.map((metric) => ({
-        at: shortTime(metric.sampled_at),
-        cpu: Number(metric.cpu_percent.toFixed(1)),
-        mem: memPercent(metric) === null ? null : Number((memPercent(metric) ?? 0).toFixed(1)),
-      }));
-    }
-
-    const buckets = new Map<string, { cpu: number; mem: number; cpuCount: number; memCount: number }>();
-
-    for (const metric of rows) {
-      const bucket = buckets.get(metric.sampled_at) ?? {
-        cpu: 0,
-        mem: 0,
-        cpuCount: 0,
-        memCount: 0,
-      };
-      bucket.cpu = maximum ? Math.max(bucket.cpu, metric.cpu_percent) : bucket.cpu + metric.cpu_percent;
-      bucket.cpuCount += 1;
-      const memory = memPercent(metric);
-      if (memory !== null) {
-        bucket.mem = maximum ? Math.max(bucket.mem, memory) : bucket.mem + memory;
-        bucket.memCount += 1;
-      }
-      buckets.set(metric.sampled_at, bucket);
-    }
-
-    return [...buckets.entries()]
-      .sort(([left], [right]) => left.localeCompare(right))
-      .map(([at, bucket]) => ({
-        at: shortTime(at),
-        cpu: Number((maximum ? bucket.cpu : bucket.cpu / bucket.cpuCount).toFixed(1)),
-        mem: bucket.memCount === 0 ? null : Number((maximum ? bucket.mem : bucket.mem / bucket.memCount).toFixed(1)),
-      }));
-  }, [metrics, container]);
+  const series = useMemo(() => containerSeries(metrics ?? [], container), [metrics, container]);
+  const stats = useMemo(() => seriesSummary(series), [series]);
   const latest = useMemo(() => latestByContainer(metrics ?? []), [metrics]);
 
   return (
@@ -163,7 +94,7 @@ function ContainerMetrics({ metrics, stale, asOf }: { metrics: Metric[] | null; 
         <CardHeader className="flex flex-row items-center justify-between gap-3">
           <div>
             <CardTitle className="text-sm font-medium">Container CPU / memory</CardTitle>
-            <CardDescription>100% CPU represents one core. Samples are collected every 30 seconds.</CardDescription>
+            <CardDescription>100% CPU represents one core. Memory is shown as a percentage of the limit.</CardDescription>
           </div>
           <Select value={container} onValueChange={setContainer}>
             <SelectTrigger className="w-48" aria-label="Container filter">
@@ -181,10 +112,22 @@ function ContainerMetrics({ metrics, stale, asOf }: { metrics: Metric[] | null; 
           </Select>
         </CardHeader>
         <CardContent>
+          {stats && (
+            <p className="text-muted-foreground mb-2 text-sm tabular-nums">
+              {series.length.toLocaleString()} {series.length === 1 ? 'point' : 'points'}
+              {' · '}Peak CPU {stats.peak.cpu.toFixed(1)}% at {stats.peak.at}
+              {series.length > 1 && <> · Longest interval {formatDuration(stats.longestIntervalMs / 1000)}</>}
+            </p>
+          )}
+          {metrics?.length === METRIC_LIMIT && (
+            <p role="status" className="text-muted-foreground mb-2 text-sm">
+              Showing the newest 10,000 samples. Narrow the time range to check for missing history.
+            </p>
+          )}
           {metrics === null ? (
             <Skeleton className="h-56 w-full" />
           ) : series.length === 0 ? (
-            <p className="text-muted-foreground text-sm">No container samples yet.</p>
+            <p className="text-muted-foreground text-sm">No container samples in this range. Check the service mapping and collector.</p>
           ) : (
             <ChartContainer config={seriesConfig} className="h-56 w-full">
               <LineChart data={series} accessibilityLayer>
@@ -211,7 +154,7 @@ function ContainerMetrics({ metrics, stale, asOf }: { metrics: Metric[] | null; 
               <Skeleton className="h-10 w-full" />
             </div>
           ) : latest.length === 0 ? (
-            <p className="text-muted-foreground text-sm">No samples yet.</p>
+            <p className="text-muted-foreground text-sm">No recent samples for this range.</p>
           ) : (
             <div className="overflow-x-auto">
               <Table>
@@ -286,14 +229,14 @@ export default function PerformanceTab({
   const scope = `${serviceId}:${hours}`;
   const hasService = serviceId.trim() !== '';
 
-  const readMetrics = useCallback((signal: AbortSignal) => fetchMetrics(serviceId, signal), [serviceId]);
+  const readMetrics = useCallback((signal: AbortSignal) => fetchMetrics(serviceId, filters.start, signal), [serviceId, filters.start]);
   const readSummary = useCallback((signal: AbortSignal) => fetchPerformanceSummary(filters, signal), [filters]);
   const readTimeline = useCallback((signal: AbortSignal) => fetchPerformanceTimeline(filters, signal), [filters]);
   const readRoutes = useCallback((signal: AbortSignal) => fetchPerformanceRoutes({ ...filters, limit: 100 }, signal), [filters]);
   const readPostgres = useCallback((signal: AbortSignal) => fetchPerformancePostgres(filters, signal), [filters]);
   const readRedis = useCallback((signal: AbortSignal) => fetchPerformanceRedis(filters, signal), [filters]);
 
-  const metrics = usePanelRead(serviceId, hasService && showContainers ? readMetrics : null, windowEnd, onUnauthorized);
+  const metrics = usePanelRead(scope, hasService && showContainers ? readMetrics : null, windowEnd, onUnauthorized);
   const summary = usePanelRead(scope, hasService ? readSummary : null, windowEnd, onUnauthorized);
   const timeline = usePanelRead(scope, hasService && timelineOpen ? readTimeline : null, windowEnd, onUnauthorized);
   const routes = usePanelRead(scope, hasService && routesOpen ? readRoutes : null, windowEnd, onUnauthorized);
@@ -355,7 +298,7 @@ export default function PerformanceTab({
       ) : summary.loading ? <PerformanceSummarySkeleton /> : null}
 
       <PanelError name="container metrics" error={metrics.error} retry={metrics.retry} />
-      {showContainers && (metrics.loading || metrics.data !== null) && <ContainerMetrics metrics={metrics.data} stale={metrics.error !== null} asOf={Date.now()} />}
+      {showContainers && (metrics.loading || metrics.data !== null) && <ContainerMetrics key={scope} metrics={metrics.data} stale={metrics.error !== null} asOf={Date.now()} />}
 
       <DetailsPanel title="Timeline" description="Compare service events over time" onChange={setTimelineOpen}>
         <PanelError name="timeline" error={timeline.error} retry={timeline.retry} />

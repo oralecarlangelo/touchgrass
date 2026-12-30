@@ -52,3 +52,15 @@ describe('FindingDetail', () => {
     expect(html).toContain('No evidence details are available for this finding.');
   });
 });
+
+it('explains replacement identities and limits notification claims to in-app records', () => {
+  const html = renderToStaticMarkup(<FindingDetail
+    finding={{ ...finding, inventory_match: 'unmatched', notification_status: 'delivered' }}
+    isAdmin={false} busy={false} onClose={() => undefined} onContainer={() => undefined}
+    onAcknowledge={() => undefined} onResolve={() => undefined} onSuppress={() => undefined}
+  />);
+  expect(html).toContain('original container ID');
+  expect(html).toContain('In-app alert');
+  expect(html).toContain('>Recorded<');
+  expect(html).not.toContain('delivered');
+});

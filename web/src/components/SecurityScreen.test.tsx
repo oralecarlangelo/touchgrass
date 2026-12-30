@@ -63,3 +63,16 @@ it('keeps collector incidents out of workload totals with inactive scans', () =>
   expect(view('workload')).not.toContain('>1</p>');
   expect(view('collector')).toContain('>1</p>');
 });
+
+it('keeps unmatched episodes and failed in-app alerts visible alongside inventory totals', () => {
+  const view = (complete: boolean) => renderToStaticMarkup(<SecurityScreenView
+    summary={{ ...summary, inventory_at: finding.last_seen_at, inventory_complete: complete, running_priority: 2 }}
+    findings={[{ ...finding, inventory_match: 'unmatched', notification_status: 'degraded' }]}
+    error={null} isAdmin={false} onRetry={() => undefined} onSelect={() => undefined} onCreatePolicy={() => undefined}
+  />);
+  expect(view(true)).toContain('2 active high or critical findings');
+  expect(view(true)).toContain('No running match');
+  expect(view(true)).toContain('In-app alert failed');
+  expect(view(false)).toContain('Running matches are unknown');
+  expect(view(false)).not.toContain('2 active high or critical findings');
+});

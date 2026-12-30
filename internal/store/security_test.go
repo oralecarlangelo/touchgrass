@@ -261,3 +261,79 @@ func seedSecurityContainer(t *testing.T, containers *ContainerStore, id string, 
 		t.Fatalf("Reconcile() error = %v", err)
 	}
 }
+
+func TestSecurityInventoryReview(t *testing.T) {
+	t.Parallel()
+
+	const unknownMatch = "unknown"
+
+	db := openTestDB(t)
+	security := NewSecurityStore(db)
+	inventory := NewContainerStore(db)
+	ctx := t.Context()
+	at := time.Now().UTC().Truncate(time.Millisecond)
+	reconcile := func(complete bool, instances ...model.ContainerInstance) {
+		t.Helper()
+
+		at = at.Add(time.Second)
+		if err := inventory.Reconcile(ctx, model.InventoryBatch{
+			ObservedAt: at, Complete: complete, Instances: instances,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reconcile(true, model.ContainerInstance{ID: "old", Name: "inventory-review-worker", State: testFleetState})
+
+	for _, id := range []string{"replacement-worker", "old", "stopped", "missing", "source:edge", "collector:test"} {
+		_, err := security.Evaluate(ctx, model.SecurityEvaluation{Observation: model.SecurityObservation{
+			ContainerID: id, RuleID: "posture.example", Category: model.SecurityCategoryPosture,
+			Severity: model.SecuritySeverityHigh, Confidence: model.SecurityConfidenceHigh,
+			Detected: true, CoverageComplete: true,
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	reconcile(true, model.ContainerInstance{ID: "replacement-worker", Name: "inventory-review-worker", State: testFleetState},
+		model.ContainerInstance{ID: "stopped", Name: "job", State: "paused"})
+
+	assertInventoryReview(t, security, at)
+	assertInventoryMatches(t, security, testFleetState, 1)
+	assertInventoryMatches(t, security, "unmatched", 3)
+	assertInventoryMatches(t, security, "external", 1)
+	assertInventoryMatches(t, security, unknownMatch, 0)
+	reconcile(false)
+	assertInventoryMatches(t, security, unknownMatch, 4)
+}
+
+func assertInventoryReview(t *testing.T, security *SecurityStore, at time.Time) {
+	t.Helper()
+
+	summary, err := security.Summary(t.Context())
+	if err != nil || summary.Open != 6 || summary.RunningPriority != 1 ||
+		!summary.InventoryComplete || summary.InventoryAt == nil || !summary.InventoryAt.Equal(at) {
+		t.Fatalf("summary = %+v, err = %v", summary, err)
+	}
+
+	priority, err := security.Findings(t.Context(), model.SecurityFindingQuery{Inventory: "priority", Limit: 1})
+	if err != nil || len(priority) != 1 || priority[0].ContainerID != "replacement-worker" {
+		t.Fatalf("priority = %+v, err = %v", priority, err)
+	}
+}
+
+func assertInventoryMatches(t *testing.T, security *SecurityStore, match string, count int) {
+	t.Helper()
+
+	rows, err := security.Findings(t.Context(), model.SecurityFindingQuery{Inventory: match})
+	if err != nil || len(rows) != count {
+		t.Fatalf("%s count = %d, err = %v", match, len(rows), err)
+	}
+
+	for _, row := range rows {
+		detail, err := security.Finding(t.Context(), row.ID)
+		if err != nil || row.InventoryMatch != match || detail.InventoryMatch != match {
+			t.Fatalf("unexpected match for %s, row = %+v, err = %v", match, row, err)
+		}
+	}
+}

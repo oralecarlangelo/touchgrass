@@ -188,10 +188,11 @@ func parseSecurityFindingQuery(w nethttp.ResponseWriter, s *Server, r *nethttp.R
 	params := r.URL.Query()
 	query := model.SecurityFindingQuery{
 		ContainerID: params.Get("container_id"), Sort: params.Get("sort"),
-		Source: params.Get("source"), Search: strings.TrimSpace(params.Get("q")),
+		Inventory: params.Get("inventory"),
+		Source:    params.Get("source"), Search: strings.TrimSpace(params.Get("q")),
 	}
 	if !validFindingSearch(query) {
-		writeError(w, s.logger, errors.New("invalid finding search"), "invalid finding source or search", "invalid_request", nethttp.StatusBadRequest)
+		writeError(w, s.logger, errors.New("invalid finding search"), "invalid finding source, inventory or search", "invalid_request", nethttp.StatusBadRequest)
 		return model.SecurityFindingQuery{}, false
 	}
 
@@ -236,6 +237,17 @@ func parseSecurityFindingQuery(w nethttp.ResponseWriter, s *Server, r *nethttp.R
 }
 
 func validFindingSearch(query model.SecurityFindingQuery) bool {
+	const runningMatch = "running"
+
+	switch query.Inventory {
+	case "":
+	case "priority", runningMatch, "unmatched", "unknown", "external":
+		if query.Source == "collector" {
+			return false
+		}
+	default:
+		return false
+	}
 	switch query.Source {
 	case "", "workload", "collector":
 		return len(query.Search) <= 512

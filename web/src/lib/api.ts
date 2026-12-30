@@ -696,6 +696,9 @@ export type SecurityCategory = 'posture' | 'process' | 'drift' | 'traffic';
 export type SecurityFindingStatus = 'open' | 'acknowledged' | 'resolved' | 'suppressed';
 
 export interface SecuritySummary {
+  inventory_at?: string;
+  inventory_complete?: boolean;
+  running_priority?: number;
   collector_suppressed?: number;
   collector_high?: number;
   collector_critical?: number;
@@ -710,6 +713,7 @@ export interface SecuritySummary {
 }
 
 export interface SecurityFinding {
+  inventory_match?: 'running' | 'unmatched' | 'unknown' | 'external';
   id: number;
   fingerprint: string;
   episode: number;
@@ -734,6 +738,7 @@ export interface SecurityFinding {
 }
 
 export interface SecurityFindingFilters {
+  inventory?: SecurityFinding['inventory_match'] | 'priority';
   status?: SecurityFindingStatus;
   severity?: SecuritySeverity;
   containerId?: string;
@@ -775,6 +780,7 @@ export async function fetchSecurityFindings(filters: SecurityFindingFilters = {}
   if (filters.severity !== undefined) params.set('severity', filters.severity);
   if (filters.containerId !== undefined && filters.containerId !== '') params.set('container_id', filters.containerId);
   if (filters.source !== undefined) params.set('source', filters.source);
+  if (filters.inventory) params.set('inventory', filters.inventory);
   if (filters.q) params.set('q', filters.q);
   if (filters.sort !== undefined) params.set('sort', filters.sort);
   if (filters.limit !== undefined) params.set('limit', String(filters.limit));

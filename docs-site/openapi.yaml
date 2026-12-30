@@ -2572,6 +2572,10 @@ paths:
       tags: [security]
       summary: List bounded finding episodes
       parameters:
+        - name: inventory
+          in: query
+          description: "Filter workload findings before pagination. Priority selects open or acknowledged high and critical findings matched to a running container at the latest complete inventory. Omit for collector incidents."
+          schema: { type: string, enum: [priority, running, unmatched, unknown, external] }
         - { name: source, in: query, schema: { type: string, enum: [workload, collector] } }
         - name: q
           in: query
@@ -3352,6 +3356,9 @@ components:
       type: object
       required: [open, critical, high, suppressed, coverage_complete]
       properties:
+        inventory_at: { type: string, format: date-time }
+        inventory_complete: { type: boolean }
+        running_priority: { type: integer, minimum: 0, description: "Count matching inventory=priority. Check inventory_complete before interpreting a zero." }
         open: { type: integer, minimum: 0 }
         critical: { type: integer, minimum: 0 }
         high: { type: integer, minimum: 0 }
@@ -3366,6 +3373,7 @@ components:
         id: { type: integer }
         fingerprint: { type: string }
         episode: { type: integer, minimum: 1 }
+        inventory_match: { type: string, enum: [running, unmatched, unknown, external] }
         container_id: { type: string }
         rule_id: { type: string }
         category: { type: string, enum: [posture, process, drift, traffic] }

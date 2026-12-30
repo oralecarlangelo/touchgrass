@@ -42,3 +42,25 @@ file increments the source's dropped-record counter.
 
 To roll back, unset both source variables and restart Touchgrass. Existing
 findings remain available for their normal retention period.
+
+## Review findings against inventory
+
+Under **Container security**, select **Review high and critical matches** to
+clear the search and focus on open or acknowledged high and critical findings
+whose exact container ID was running at the displayed inventory time. Check
+that timestamp and collector coverage before acting. This snapshot can age
+between scans. If inventory is incomplete, running matches are unknown and an
+empty priority list cannot establish recovery.
+
+Use **All workloads** to return to the full history. **No running match**
+includes stopped, replaced and absent containers. Compare the original ID,
+last observation and deployment history before resolving an episode.
+**Host event** identifies an external security stream. Collector incidents
+remain on their own tab. Changing filters never acknowledges, suppresses or
+resolves an episode.
+
+The detail view shows whether Touch Grass recorded an in-app alert when the
+episode opened. A recorded alert does not confirm external delivery or human
+review. If recording failed, verify the notification service and check the
+findings list directly. No record can also mean the severity was outside the
+configured alert policy.

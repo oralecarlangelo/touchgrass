@@ -2172,7 +2172,7 @@ export function objectAction<T>(body: { action: string; bucket: string; key: str
 export interface DeveloperOverview {
   installation?: string;
   disabled?: boolean;
-  grants: Array<{ID:string; Label:string; Subject:string; Issuer:string; Services:string[]; Environment:string; Logs:boolean; Metadata:boolean; Propose:boolean; Expires:number; LastUsed:number; Revoked:number}>;
+  grants: Array<{ID:string; Label:string; Subject:string; Issuer:string; Services:string[]; Environment:string; Logs:boolean; Diagnostics?:boolean; Metadata:boolean; Propose:boolean; Expires:number; LastUsed:number; Revoked:number}>;
   services: Record<string,{Environment:string; Owner:string; Revision:string; ObservedAt:number; Entries:Record<string,unknown>|null}>;
   changes: Array<{ID:string; Service:string; Subject:string; Name:string; Environment:string; Classification:string; Phase:string; Revision:string; Operation:string; State:string; Reason:string; Evidence:string}>;
   history: Array<{At:number; Actor:string; GrantID:string; Action:string; Target:string; Count:number; Result:string; Request:string}>;
@@ -2252,4 +2252,17 @@ export function captureProfile(id: string, generation: string) {
 
 export function cancelProfile(id: string, profileId: string) {
   return request<{ ok: boolean }>(`${diagnosticPath(id)}/cancel`, jsonBody({ id: profileId }));
+}
+
+export interface WorkloadReport {
+  lines: number; partial: boolean; runtimeSamples: number; elapsedMs: number;
+  workerCpuMs: number; maxRssMiB: number; maxLagMs: number; jobs: number;
+  jobCpuMs: number; jobWallMs: number; jobPeakMiB: number; maxJobCpuMs: number;
+  peakAt?: string; queueSamples: number; maxQueueMs: number; http: number;
+  errors: number; timed: number; maxResponseMs: number;
+}
+
+export function fetchWorkload(id: string, after: string, before: string, signal: AbortSignal) {
+  const params = new URLSearchParams({ after, before });
+  return request<WorkloadReport>(`/api/services/${encodeURIComponent(id)}/workload?${params}`, { signal, cache: 'no-store' });
 }

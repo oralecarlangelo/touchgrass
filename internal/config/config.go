@@ -202,8 +202,9 @@ type Config struct {
 	RetentionPerformance       time.Duration
 	RetentionPerformanceHourly time.Duration
 	// NginxTimingLog is an absolute path to the dedicated privacy-safe JSONL
-	// source. Empty disables only the Nginx collector.
-	NginxTimingLog string
+	// source. Empty disables only the primary Nginx collector.
+	NginxTimingLog     string
+	PerformanceSources []PerformanceSource
 	// RouteLabels is an operator-reviewed CSV of additional fixed labels, never raw paths.
 	RouteLabels string
 	// PerformanceServiceID attaches native source aggregates to one known
@@ -296,6 +297,7 @@ type storageConfig struct {
 }
 
 type performanceConfig struct {
+	additional                    []PerformanceSource
 	routeLabels                   string
 	postgresAddress, redisAddress string
 	redisTLS                      bool
@@ -406,6 +408,7 @@ func load(getenv func(string) string) (Config, error) {
 		RetentionPerformance:       storage.retentionPerformance,
 		RetentionPerformanceHourly: storage.retentionPerformanceHourly,
 		NginxTimingLog:             performance.nginxTimingLog,
+		PerformanceSources:         performance.additional,
 		RouteLabels:                performance.routeLabels,
 		PerformanceServiceID:       performance.serviceID,
 		PostgresAddress:            performance.postgresAddress, RedisAddress: performance.redisAddress, RedisTLS: performance.redisTLS,
@@ -489,10 +492,13 @@ func loadPerformance(getenv func(string) string, database databaseConfig) (perfo
 		return performanceConfig{}, fmt.Errorf("%s is required when a performance source is enabled", performanceServiceIDEnvVar)
 	}
 
-	return performanceConfig{
+	cfg := performanceConfig{
 		postgresAddress: pg, redisAddress: redis, redisTLS: tls == "on",
 		nginxTimingLog: path, serviceID: serviceID, interval: interval, routeLabels: labels,
-	}, nil
+	}
+	cfg.additional, err = loadPerformanceSources(getenv, cfg, database)
+
+	return cfg, err
 }
 
 // loadStorage validates bounded SQLite maintenance settings.

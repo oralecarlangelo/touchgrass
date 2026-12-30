@@ -191,7 +191,7 @@ func ownerForDockerEvent(definitions []model.Service, event docker.Event) string
 		docker.LabelComposeProject: event.ComposeProject, docker.LabelComposeService: event.ComposeService,
 	}}
 	for _, definition := range definitions {
-		names, err := serviceNames(definition)
+		names, err := observedServices(definition)
 		if err != nil {
 			continue
 		}
@@ -227,7 +227,7 @@ func (s *Sampler) sampleFleet(
 	owners := make(map[string]string, len(containers))
 
 	for _, def := range defs {
-		names, err := serviceNames(def)
+		names, err := observedServices(def)
 		if err != nil {
 			return err
 		}

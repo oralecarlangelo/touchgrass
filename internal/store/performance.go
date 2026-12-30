@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -469,7 +470,7 @@ func (s *PerformanceStore) ListContainerEvents(ctx context.Context, query model.
 // ListPostgres returns PostgreSQL metric buckets ordered chronologically.
 func (s *PerformanceStore) ListPostgres(ctx context.Context, query model.PerformanceRange) ([]model.PostgresMetricBucket, error) {
 	rows, err := s.nativeRows(ctx, `SELECT bucket_start, service_id, environment, metric, value, delta, reset
-		FROM postgres_metric_buckets`, query, "metric")
+		FROM postgres_metric_buckets`, query, "metric DESC")
 	if err != nil {
 		return nil, fmt.Errorf("listing postgres metrics: %w", err)
 	}
@@ -489,6 +490,9 @@ func (s *PerformanceStore) ListPostgres(ctx context.Context, query model.Perform
 		bucket.Reset = reset != 0
 		result = append(result, bucket)
 	}
+
+	slices.Reverse(result)
+
 	return result, rows.Err()
 }
 
@@ -533,7 +537,7 @@ func (s *PerformanceStore) ListPostgresStatements(ctx context.Context, query mod
 // ListRedis returns Redis metric buckets ordered chronologically.
 func (s *PerformanceStore) ListRedis(ctx context.Context, query model.PerformanceRange) ([]model.RedisMetricBucket, error) {
 	rows, err := s.nativeRows(ctx, `SELECT bucket_start, service_id, environment, metric,
-		command_family, value, delta, reset FROM redis_metric_buckets`, query, "metric, command_family")
+		command_family, value, delta, reset FROM redis_metric_buckets`, query, "metric DESC, command_family DESC")
 	if err != nil {
 		return nil, fmt.Errorf("listing redis metrics: %w", err)
 	}
@@ -554,6 +558,9 @@ func (s *PerformanceStore) ListRedis(ctx context.Context, query model.Performanc
 		bucket.Reset = reset != 0
 		result = append(result, bucket)
 	}
+
+	slices.Reverse(result)
+
 	return result, rows.Err()
 }
 
@@ -564,7 +571,9 @@ func (s *PerformanceStore) nativeRows(ctx context.Context, statement string, que
 		statement += " AND service_id = ?"
 		args = append(args, query.ServiceID)
 	}
-	statement += " ORDER BY bucket_start, service_id, " + order + " LIMIT ?"
+	// Limit from the newest bucket so the panel reports current values.
+	// The two readers restore chronological order after scanning.
+	statement += " ORDER BY bucket_start DESC, service_id DESC, environment DESC, " + order + " LIMIT ?"
 	args = append(args, nativeLimit(query.Limit))
 
 	return s.db.read.QueryContext(ctx, statement, args...)

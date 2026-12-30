@@ -49,6 +49,10 @@ TOUCHGRASS_NGINX_TIMING_LOG=/var/log/nginx/ticketnation-performance/requests.jso
 The service ID must already exist in Touch Grass. A missing service fails
 startup rather than attributing data to the wrong workload.
 
+## Multi-service ownership
+
+Use the [multi-project source settings](../docs-site/self-hosting.md#collect-performance-data-for-multiple-projects) for additional independent streams. Keep the primary Nginx file in place when adding another service. Each additional service requires its own dedicated timing stream or structured Docker HTTP records. A shared Redis target has a single owner. Verify scoped collector status and the last recorded timestamp before investigating a missing service signal.
+
 ## Roll out one source at a time
 
 Take a SQLite snapshot and capture baseline Touch Grass CPU, memory, and DB

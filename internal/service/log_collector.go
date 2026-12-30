@@ -176,7 +176,7 @@ func (c *LogCollector) addDrops(ctx context.Context, serviceID string, rows int6
 
 	counters, ok := c.losses[serviceID]
 	if !ok {
-		counters = &logLossCounters{}
+		counters = c.loadLosses(ctx, serviceID)
 		c.losses[serviceID] = counters
 	}
 
@@ -191,7 +191,7 @@ func (c *LogCollector) addTruncations(ctx context.Context, serviceID string, row
 
 	counters, ok := c.losses[serviceID]
 	if !ok {
-		counters = &logLossCounters{}
+		counters = c.loadLosses(ctx, serviceID)
 		c.losses[serviceID] = counters
 	}
 
@@ -445,7 +445,7 @@ func (c *LogCollector) tailService(
 	containers []docker.Container,
 	accum *tailAccum,
 ) error {
-	names, err := serviceNames(def)
+	names, err := observedServices(def)
 	if err != nil {
 		return err
 	}

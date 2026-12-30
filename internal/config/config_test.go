@@ -1,6 +1,7 @@
 package config
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -262,7 +263,7 @@ func TestLoad(t *testing.T) {
 				tt.mutate(&expected)
 			}
 
-			if cfg != expected {
+			if !reflect.DeepEqual(cfg, expected) {
 				t.Errorf("load() = %+v, want %+v", cfg, expected)
 			}
 		})
@@ -547,7 +548,7 @@ func TestLoadReadsProcessEnv(t *testing.T) {
 	expected.DB = ":memory:"
 	expected.Env = "dev"
 
-	if cfg != expected {
+	if !reflect.DeepEqual(cfg, expected) {
 		t.Errorf("Load() = %+v, want %+v", cfg, expected)
 	}
 }

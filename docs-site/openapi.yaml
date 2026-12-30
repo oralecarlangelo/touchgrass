@@ -877,6 +877,49 @@ paths:
                   warnings: { type: array, items: { type: string } }
         '400': { $ref: '#/components/responses/BadRequest' }
         '404': { description: Unknown service id }
+  /services/{id}/workload:
+    get:
+      x-touchgrass-capability: logs.read
+      x-touchgrass-scope: service
+      operationId: getWorkload
+      tags: [logs]
+      summary: Numeric job, process and request evidence from recent container logs
+      description: Reads at most 4096 lines or 8 MiB within a half-open window up to 24 hours. Defaults to the previous hour. Counts describe retained log evidence only.
+      parameters:
+        - $ref: '#/components/parameters/ServicePath'
+        - name: after
+          in: query
+          schema: { type: string, format: date-time }
+        - name: before
+          in: query
+          schema: { type: string, format: date-time }
+      responses:
+        '200':
+          description: Bounded numeric observations without raw logs
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  lines: { type: integer }
+                  partial: { type: boolean }
+                  runtimeSamples: { type: integer }
+                  elapsedMs: { type: integer }
+                  workerCpuMs: { type: integer }
+                  maxRssMiB: { type: integer }
+                  maxLagMs: { type: integer }
+                  jobs: { type: integer }
+                  jobCpuMs: { type: integer }
+                  jobWallMs: { type: integer }
+                  jobPeakMiB: { type: integer }
+                  maxJobCpuMs: { type: integer }
+                  peakAt: { type: string, format: date-time }
+                  queueSamples: { type: integer }
+                  maxQueueMs: { type: integer }
+                  http: { type: integer }
+                  errors: { type: integer }
+                  timed: { type: integer }
+                  maxResponseMs: { type: number }
   /services/{id}/metrics:
     get:
       x-touchgrass-capability: metrics.read

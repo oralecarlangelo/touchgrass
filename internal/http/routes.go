@@ -116,6 +116,7 @@ func (s *Server) routes() []route {
 
 		// Metrics and performance of one service.
 		{method: nethttp.MethodGet, pattern: "/api/services/{id}/metrics", kind: guardServicePath, capability: authz.MetricsRead, handler: s.handleMetrics},
+		{method: nethttp.MethodGet, pattern: "/api/services/{id}/workload", kind: guardServicePath, capability: authz.LogsRead, handler: s.handleWorkload},
 		{method: nethttp.MethodGet, pattern: "/api/services/{id}/performance/summary", kind: guardServicePath, capability: authz.MetricsRead, handler: s.handlePerformanceSummary},
 		{method: nethttp.MethodGet, pattern: "/api/services/{id}/performance/timeline", kind: guardServicePath, capability: authz.MetricsRead, handler: s.handlePerformanceTimeline},
 		{method: nethttp.MethodGet, pattern: "/api/services/{id}/performance/routes", kind: guardServicePath, capability: authz.MetricsRead, handler: s.handlePerformanceRoutes},

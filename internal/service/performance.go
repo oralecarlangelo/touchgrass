@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oralecarlangelo/touchgrass/internal/config"
 	"github.com/oralecarlangelo/touchgrass/internal/model"
 	"github.com/oralecarlangelo/touchgrass/internal/store"
 )
@@ -34,28 +35,32 @@ var performanceSorts = map[string]bool{
 }
 
 var collectorSources = []string{
-	"nginx", "postgres", "redis", "log_volume", "docker_events",
+	nginxSource, "postgres", "redis", "log_volume", "docker_events",
 	"security_posture", "security_process", "security_diff",
 }
 
 // PerformanceConfig wires bounded investigation reads.
 type PerformanceConfig struct {
-	RouteLabels []string
-	Services    *store.ServiceStore
-	Store       *store.PerformanceStore
-	Metrics     *store.MetricStore
-	Deploys     *store.DeployStore
-	Now         func() time.Time
+	PrimaryServiceID string
+	Sources          []config.PerformanceSource
+	RouteLabels      []string
+	Services         *store.ServiceStore
+	Store            *store.PerformanceStore
+	Metrics          *store.MetricStore
+	Deploys          *store.DeployStore
+	Now              func() time.Time
 }
 
 // Performance validates and correlates bounded native-source aggregates.
 type Performance struct {
-	routeLabels []string
-	services    *store.ServiceStore
-	store       *store.PerformanceStore
-	metrics     *store.MetricStore
-	deploys     *store.DeployStore
-	now         func() time.Time
+	primaryServiceID string
+	sources          []config.PerformanceSource
+	routeLabels      []string
+	services         *store.ServiceStore
+	store            *store.PerformanceStore
+	metrics          *store.MetricStore
+	deploys          *store.DeployStore
+	now              func() time.Time
 }
 
 // PerformanceSnapshot is the aggregate used for current/comparison windows.
@@ -131,6 +136,7 @@ func NewPerformance(cfg PerformanceConfig) *Performance {
 	}
 
 	return &Performance{
+		primaryServiceID: cfg.PrimaryServiceID, sources: cfg.Sources,
 		services: cfg.Services, store: cfg.Store, metrics: cfg.Metrics,
 		deploys: cfg.Deploys, now: now, routeLabels: cfg.RouteLabels,
 	}
@@ -357,8 +363,14 @@ func (p *Performance) Timeline(ctx context.Context, query model.PerformanceQuery
 // CollectorStatus returns known source states, including never-run sources.
 func (p *Performance) CollectorStatus(ctx context.Context) ([]model.CollectorStatus, error) {
 	now := p.now().UTC()
-	result := make([]model.CollectorStatus, 0, len(collectorSources))
-	for _, source := range collectorSources {
+
+	sources := slices.Clone(collectorSources)
+	for _, scoped := range p.sources {
+		sources = append(sources, PerformanceSourceName(scoped.Engine, scoped.ServiceID))
+	}
+
+	result := make([]model.CollectorStatus, 0, len(sources))
+	for _, source := range sources {
 		cursor, err := p.store.Get(ctx, source)
 		if errors.Is(err, store.ErrCollectorCursorNotFound) {
 			result = append(result, model.CollectorStatus{Source: source, Stale: true})

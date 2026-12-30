@@ -296,3 +296,42 @@ func TestBrowserBucketsStayOutOfHTTPReads(t *testing.T) {
 		t.Fatalf("browser samples %v: %v", rows, err)
 	}
 }
+
+func TestNativeMetricsKeepNewestWindow(t *testing.T) {
+	t.Parallel()
+
+	metrics := NewPerformanceStore(openTestDB(t))
+	ctx := t.Context()
+	start := time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)
+
+	query := model.PerformanceRange{
+		ServiceID: "billing-writer", Start: start, End: start.Add(3 * time.Minute), Limit: 2,
+	}
+	for minute := range 3 {
+		at := start.Add(time.Duration(minute) * time.Minute)
+
+		if err := metrics.UpsertPostgres(ctx, model.PostgresMetricBucket{
+			BucketStart: at, ServiceID: query.ServiceID, Environment: "local", Metric: "connections_total",
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := metrics.UpsertRedis(ctx, model.RedisMetricBucket{
+			BucketStart: at, ServiceID: query.ServiceID, Environment: "local", Metric: "evicted_keys",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	pg, err := metrics.ListPostgres(ctx, query)
+	if err != nil || len(pg) != 2 || !pg[0].BucketStart.Equal(start.Add(time.Minute)) ||
+		!pg[1].BucketStart.Equal(start.Add(2*time.Minute)) {
+		t.Fatalf("expected latest two postgres samples in order, got %v, %v", pg, err)
+	}
+
+	redis, err := metrics.ListRedis(ctx, query)
+	if err != nil || len(redis) != 2 || !redis[0].BucketStart.Equal(start.Add(time.Minute)) ||
+		!redis[1].BucketStart.Equal(start.Add(2*time.Minute)) {
+		t.Fatalf("expected latest two redis samples in order, got %v, %v", redis, err)
+	}
+}

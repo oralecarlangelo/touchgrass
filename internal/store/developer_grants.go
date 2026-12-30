@@ -20,6 +20,7 @@ type Grant struct {
 	IssuerID    int64
 	Services    []string
 	Logs        bool
+	Diagnostics bool
 	Metadata    bool
 	Propose     bool
 	Created     int64

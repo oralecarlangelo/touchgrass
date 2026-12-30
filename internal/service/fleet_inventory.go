@@ -579,7 +579,7 @@ func safeInspection(value docker.Inspection) model.SafeInspection {
 func containerOwners(definitions []model.Service, containers []docker.Container) (map[string]string, error) {
 	owners := make(map[string]string, len(containers))
 	for _, definition := range definitions {
-		names, err := serviceNames(definition)
+		names, err := observedServices(definition)
 		if err != nil {
 			return nil, err
 		}

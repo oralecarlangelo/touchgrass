@@ -34,11 +34,13 @@ import { DetailsPanel, PanelError } from '../performance/PerformancePanel.tsx';
 import PerformanceSummary, {
   PerformanceSummarySkeleton,
 } from '../performance/PerformanceSummary.tsx';
+import Workload from '../performance/Workload.tsx';
 import BrowserLoads from '@/components/performance/BrowserLoads.tsx';
 import RouteTable from '../performance/RouteTable.tsx';
 import {
   METRIC_LIMIT,
   fetchMetrics,
+  fetchWorkload,
   fetchPerformancePostgres,
   fetchPerformanceRedis,
   fetchPerformanceRoutes,
@@ -222,6 +224,7 @@ export default function PerformanceTab({
 }) {
   const [hours, setHours] = useState(1);
   const [windowEnd, setWindowEnd] = useState(Date.now);
+  const [workloadOpen, setWorkloadOpen] = useState(false);
   const [timelineOpen, setTimelineOpen] = useState(false);
   const [routesOpen, setRoutesOpen] = useState(false);
   const [dependenciesOpen, setDependenciesOpen] = useState(false);
@@ -229,6 +232,7 @@ export default function PerformanceTab({
   const scope = `${serviceId}:${hours}`;
   const hasService = serviceId.trim() !== '';
 
+  const readWorkload = useCallback((signal: AbortSignal) => fetchWorkload(serviceId, filters.start, filters.end, signal), [serviceId, filters.start, filters.end]);
   const readMetrics = useCallback((signal: AbortSignal) => fetchMetrics(serviceId, filters.start, signal), [serviceId, filters.start]);
   const readSummary = useCallback((signal: AbortSignal) => fetchPerformanceSummary(filters, signal), [filters]);
   const readTimeline = useCallback((signal: AbortSignal) => fetchPerformanceTimeline(filters, signal), [filters]);
@@ -236,6 +240,7 @@ export default function PerformanceTab({
   const readPostgres = useCallback((signal: AbortSignal) => fetchPerformancePostgres(filters, signal), [filters]);
   const readRedis = useCallback((signal: AbortSignal) => fetchPerformanceRedis(filters, signal), [filters]);
 
+  const workload = usePanelRead(scope, hasService && workloadOpen ? readWorkload : null, windowEnd, onUnauthorized);
   const metrics = usePanelRead(scope, hasService && showContainers ? readMetrics : null, windowEnd, onUnauthorized);
   const summary = usePanelRead(scope, hasService ? readSummary : null, windowEnd, onUnauthorized);
   const timeline = usePanelRead(scope, hasService && timelineOpen ? readTimeline : null, windowEnd, onUnauthorized);
@@ -300,6 +305,11 @@ export default function PerformanceTab({
       <PanelError name="container metrics" error={metrics.error} retry={metrics.retry} />
       {showContainers && (metrics.loading || metrics.data !== null) && <ContainerMetrics key={scope} metrics={metrics.data} stale={metrics.error !== null} asOf={Date.now()} />}
 
+      <DetailsPanel title="Workload" description="Check job CPU, memory, queue delay and request logs" onChange={setWorkloadOpen}>
+        <PanelError name="workload" error={workload.error} retry={workload.retry} />
+        {workload.loading && workload.data === null && <p role="status">Checking recent logs…</p>}
+        {workload.data !== null && <Workload data={workload.data} />}
+      </DetailsPanel>
       <DetailsPanel title="Timeline" description="Compare service events over time" onChange={setTimelineOpen}>
         <PanelError name="timeline" error={timeline.error} retry={timeline.retry} />
         {timeline.loading && timeline.data === null && <p role="status">Loading timeline…</p>}

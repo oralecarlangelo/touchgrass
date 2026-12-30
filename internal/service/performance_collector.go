@@ -14,6 +14,8 @@ import (
 )
 
 const (
+	nginxSource                = "nginx"
+	httpLogEngine              = "http_log"
 	defaultPerformanceInterval = time.Minute
 	maximumDroppedRecords      = int64(1_000_000_000)
 )
@@ -93,6 +95,7 @@ func (realPerformanceClock) After(duration time.Duration) <-chan time.Time {
 
 // PerformanceCollectorConfig wires independent agentless sources.
 type PerformanceCollectorConfig struct {
+	Scoped      bool
 	ServiceID   string
 	Environment string
 	Interval    time.Duration
@@ -108,6 +111,7 @@ type PerformanceCollectorConfig struct {
 // PerformanceCollector samples enabled sources without allowing one source
 // failure to stop the rest.
 type PerformanceCollector struct {
+	scoped            bool
 	serviceID         string
 	environment       string
 	interval          time.Duration
@@ -138,7 +142,7 @@ func NewPerformanceCollector(cfg PerformanceCollectorConfig) *PerformanceCollect
 		logger = slog.Default()
 	}
 	return &PerformanceCollector{
-		serviceID: cfg.ServiceID, environment: cfg.Environment, interval: interval,
+		scoped: cfg.Scoped, serviceID: cfg.ServiceID, environment: cfg.Environment, interval: interval,
 		http: cfg.HTTP, postgres: cfg.Postgres, redis: cfg.Redis, logVolume: cfg.LogVolume,
 		writer: cfg.Writer, clock: clock, logger: logger,
 		postgresBaseline: map[string]float64{}, statementBaseline: map[string]model.PostgresStatementSnapshot{},
@@ -146,19 +150,55 @@ func NewPerformanceCollector(cfg PerformanceCollectorConfig) *PerformanceCollect
 	}
 }
 
-// Run samples immediately and then at the configured interval until cancelled.
+// PerformanceCollectors share one schedule. Sampling serially avoids spawning
+// a wave of database clients when the service restarts.
+type PerformanceCollectors []*PerformanceCollector
+
+// Run samples each configured source once per cycle, including on startup.
+func (collectors PerformanceCollectors) Run(ctx context.Context) {
+	if len(collectors) == 0 {
+		return
+	}
+
+	scheduler := collectors[0]
+	for {
+		for _, collector := range collectors {
+			if ctx.Err() != nil {
+				return
+			}
+
+			collector.collect(ctx)
+		}
+
+		select {
+		case <-ctx.Done():
+			return
+		case <-scheduler.clock.After(scheduler.interval):
+		}
+	}
+}
+
+// Run samples a single collector until cancellation.
 func (c *PerformanceCollector) Run(ctx context.Context) {
 	if c == nil || c.writer == nil || c.serviceID == "" {
 		return
 	}
-	for {
-		c.collect(ctx)
-		select {
-		case <-ctx.Done():
-			return
-		case <-c.clock.After(c.interval):
-		}
+
+	PerformanceCollectors{c}.Run(ctx)
+}
+
+// PerformanceSourceName preserves the existing primary checkpoint while giving
+// additional services independent progress across restarts and reordering.
+func PerformanceSourceName(engine, serviceID string) string {
+	return engine + ":" + serviceID
+}
+
+func (c *PerformanceCollector) sourceName(engine string) string {
+	if c.scoped {
+		return PerformanceSourceName(engine, c.serviceID)
 	}
+
+	return engine
 }
 
 func (c *PerformanceCollector) collect(ctx context.Context) {
@@ -290,14 +330,23 @@ func statementReset(current, previous model.PostgresStatementSnapshot) bool {
 }
 
 func (c *PerformanceCollector) collectHTTP(ctx context.Context, minute time.Time) {
+	engine := nginxSource
+	if _, ok := c.http.(*httpLogSource); ok {
+		engine = httpLogEngine
+	}
+
 	observations, cursor, err := c.http.Read(ctx)
 	if err != nil {
-		c.recordFailure(ctx, "nginx", "nginx_unavailable")
+		c.recordFailure(ctx, engine, engine+"_unavailable")
 		return
 	}
+
+	cursor.Source = c.sourceName(engine)
+	cursor.EffectiveIntervalSecs = int64(c.interval / time.Second)
+
 	for _, bucket := range aggregateHTTP(observations, minute, c.serviceID, c.environment, cursor) {
 		if err := c.writer.UpsertHTTP(ctx, bucket); err != nil {
-			c.recordFailure(ctx, "nginx", "nginx_write_failed")
+			c.recordFailure(ctx, engine, engine+"_write_failed")
 			return
 		}
 	}
@@ -308,14 +357,14 @@ func (c *PerformanceCollector) collectHTTP(ctx context.Context, minute time.Time
 	switch {
 	case cursorErr != nil:
 		cursor.CoverageComplete = false
-		cursor.LastError = "nginx_cursor_unavailable"
+		cursor.LastError = engine + "_cursor_unavailable"
 	case hasNewDrops:
-		cursor.LastError = "nginx_records_dropped"
+		cursor.LastError = engine + "_records_dropped"
 	default:
 		cursor.LastError = ""
 	}
 	if err := c.writer.Upsert(ctx, cursor); err != nil {
-		c.logger.Warn("persisting nginx collector cursor", "error_category", "cursor_write_failed")
+		c.logger.Warn("persisting HTTP collector cursor", "error_category", "cursor_write_failed")
 		return
 	}
 
@@ -397,6 +446,7 @@ func (c *PerformanceCollector) collectLogVolume(ctx context.Context) {
 }
 
 func (c *PerformanceCollector) recordFailure(ctx context.Context, source, category string) {
+	source = c.sourceName(source)
 	cursor, _ := c.writer.Get(ctx, source)
 	cursor.Source = source
 	cursor.LastError = category
@@ -409,8 +459,11 @@ func (c *PerformanceCollector) recordFailure(ctx context.Context, source, catego
 }
 
 func (c *PerformanceCollector) recordSuccess(ctx context.Context, source string, recorded time.Time, partial []string, dropped int64) {
+	source = c.sourceName(source)
 	cursor, _ := c.writer.Get(ctx, source)
 	cursor.Source = source
+	cursor.EffectiveIntervalSecs = int64(c.interval / time.Second)
+
 	if recorded.IsZero() {
 		recorded = c.clock.Now().UTC()
 	}

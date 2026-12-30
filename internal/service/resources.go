@@ -196,7 +196,7 @@ func (s *Sampler) collect(ctx context.Context) error {
 	metrics := []model.Metric{}
 
 	for _, def := range defs {
-		names, err := serviceNames(def)
+		names, err := observedServices(def)
 		if err != nil {
 			return err
 		}

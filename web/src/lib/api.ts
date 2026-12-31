@@ -700,7 +700,15 @@ export type SecurityConfidence = 'low' | 'medium' | 'high';
 export type SecurityCategory = 'posture' | 'process' | 'drift' | 'traffic';
 export type SecurityFindingStatus = 'open' | 'acknowledged' | 'resolved' | 'suppressed';
 
+export interface HostCheck {
+  label?: string;
+  checked_at?: string;
+  state: 'ok' | 'review' | 'error' | 'stale' | 'unavailable';
+  counts?: Record<string, number>;
+}
+
 export interface SecuritySummary {
+  host_check?: HostCheck;
   inventory_at?: string;
   inventory_complete?: boolean;
   running_priority?: number;

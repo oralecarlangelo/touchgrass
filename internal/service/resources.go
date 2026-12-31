@@ -23,8 +23,7 @@ const (
 // StatsLister is the docker surface the sampler needs.
 type StatsLister interface {
 	docker.Lister
-	Stats(ctx context.Context, id string) (docker.Stats, error)
-	SizedList(ctx context.Context) ([]docker.Container, []int64, error)
+	Stats(ctx context.Context, id string, includeDisk bool) (docker.Stats, error)
 }
 
 // Retention holds per-area max ages enforced on the sample schedule.
@@ -177,19 +176,12 @@ func (s *Sampler) collect(ctx context.Context) error {
 		return fmt.Errorf("loading services: %w", err)
 	}
 
-	containers, sizes, err := s.docker.SizedList(ctx)
+	containers, err := s.docker.List(ctx)
 	if err != nil {
 		return fmt.Errorf("listing containers: %w", err)
 	}
 
-	diskByID := make(map[string]int64, len(containers))
-	for i, c := range containers {
-		diskByID[c.ID] = sizes[i]
-	}
-	statsByID := s.collectContainerStats(ctx, containers)
-
-	metrics := []model.Metric{}
-
+	owners := make(map[string][]string, len(containers))
 	for _, def := range defs {
 		names, err := serviceNames(def)
 		if err != nil {
@@ -202,16 +194,23 @@ func (s *Sampler) collect(ctx context.Context) error {
 		}
 
 		for _, c := range containers {
-			if !belongsTo(c, def.ComposeProject, want) {
-				continue
+			if belongsTo(c, def.ComposeProject, want) {
+				owners[c.ID] = append(owners[c.ID], def.ID)
 			}
+		}
+	}
 
-			stats, ok := statsByID[c.ID]
-			if !ok {
-				continue
-			}
+	statsByID := s.collectContainerStats(ctx, containers, owners)
+	metrics := []model.Metric{}
 
-			metrics = append(metrics, buildMetric(def.ID, c, diskByID[c.ID], stats))
+	for _, c := range containers {
+		stats, ok := statsByID[c.ID]
+		if !ok {
+			continue
+		}
+
+		for _, id := range owners[c.ID] {
+			metrics = append(metrics, buildMetric(id, c, stats))
 		}
 	}
 
@@ -221,12 +220,18 @@ func (s *Sampler) collect(ctx context.Context) error {
 		s.logger.Warn("metric insert failed", "samples", len(metrics), "error", err)
 	}
 
-	return s.sampleFleet(ctx, defs, containers, statsByID, time.Now())
+	s.sampleFleet(ctx, owners, containers, statsByID, time.Now())
+
+	return nil
 }
 
 // collectContainerStats takes exactly one resource snapshot per running
 // container for both managed metrics and the fleet view.
-func (s *Sampler) collectContainerStats(ctx context.Context, containers []docker.Container) map[string]docker.Stats {
+func (s *Sampler) collectContainerStats(
+	ctx context.Context,
+	containers []docker.Container,
+	owners map[string][]string,
+) map[string]docker.Stats {
 	result := make(map[string]docker.Stats, len(containers))
 	var mutex sync.Mutex
 	var group sync.WaitGroup
@@ -237,7 +242,7 @@ func (s *Sampler) collectContainerStats(ctx context.Context, containers []docker
 	for range min(2, len(containers)) {
 		group.Go(func() {
 			for item := range jobs {
-				stats, err := s.docker.Stats(ctx, item.ID)
+				stats, err := s.docker.Stats(ctx, item.ID, len(owners[item.ID]) > 0)
 				if err != nil {
 					if ctx.Err() == nil && !errors.Is(err, docker.ErrDaemonBackoff) {
 						s.logger.Warn("container stats failed", "container", item.Name, "error", err)
@@ -268,7 +273,7 @@ dispatch:
 }
 
 // buildMetric shapes one already-collected managed container sample.
-func buildMetric(serviceID string, c docker.Container, disk int64, stats docker.Stats) model.Metric {
+func buildMetric(serviceID string, c docker.Container, stats docker.Stats) model.Metric {
 	var uptime int64
 
 	if !stats.StartedAt.IsZero() {
@@ -282,7 +287,7 @@ func buildMetric(serviceID string, c docker.Container, disk int64, stats docker.
 		CPUPercent:    stats.CPUPercent,
 		MemBytes:      stats.MemBytes,
 		MemLimit:      stats.MemLimit,
-		DiskBytes:     disk,
+		DiskBytes:     stats.DiskBytes,
 		Restarts:      stats.Restarts,
 		UptimeSecs:    uptime,
 	}

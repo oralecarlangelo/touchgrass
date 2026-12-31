@@ -213,38 +213,14 @@ const (
 	maxHistoryPoints    = 1500
 )
 
-// sampleFleet records one row per container plus one host row. Managed
-// containers match their service owners; every other container samples
-// as unmanaged. Only a broken service config fails the cycle — per
-// container and host failures log and skip.
+// sampleFleet records one row per container plus one host row.
 func (s *Sampler) sampleFleet(
 	ctx context.Context,
-	defs []model.Service,
+	owners map[string][]string,
 	containers []docker.Container,
 	statsByID map[string]docker.Stats,
 	now time.Time,
-) error {
-	owners := make(map[string]string, len(containers))
-
-	for _, def := range defs {
-		names, err := serviceNames(def)
-		if err != nil {
-			return err
-		}
-
-		want := make(map[string]bool, len(names))
-
-		for _, name := range names {
-			want[name] = true
-		}
-
-		for _, c := range containers {
-			if belongsTo(c, def.ComposeProject, want) {
-				owners[c.ID] = def.ID
-			}
-		}
-	}
-
+) {
 	samples := make([]model.ContainerSample, 0, len(containers))
 
 	for _, c := range containers {
@@ -253,13 +229,17 @@ func (s *Sampler) sampleFleet(
 			continue
 		}
 
+		var owner string
+		if ids := owners[c.ID]; len(ids) > 0 {
+			owner = ids[len(ids)-1]
+		}
 		samples = append(samples, model.ContainerSample{
 			SampledAt:     now,
 			ContainerID:   c.ID,
 			ContainerName: c.Name,
 			Project:       c.Labels[docker.LabelComposeProject],
-			Managed:       owners[c.ID] != "",
-			ServiceID:     owners[c.ID],
+			Managed:       owner != "",
+			ServiceID:     owner,
 			State:         c.State,
 			CPUPercent:    stats.CPUPercent,
 			MemBytes:      stats.MemBytes,
@@ -275,8 +255,6 @@ func (s *Sampler) sampleFleet(
 	}
 
 	s.sampleHost(ctx, now)
-
-	return nil
 }
 
 // sampleHost records one host row reusing the system snapshot helpers.

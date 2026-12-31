@@ -17,7 +17,6 @@ import (
 // stubStatsLister fakes docker listing plus stats.
 type stubStatsLister struct {
 	containers []docker.Container
-	sizes      []int64
 	stats      map[string]docker.Stats
 	statsErr   map[string]error
 	listErr    error
@@ -25,26 +24,27 @@ type stubStatsLister struct {
 
 type countingStatsLister struct {
 	stubStatsLister
-	mu    sync.Mutex
-	calls map[string]int
+	mu        sync.Mutex
+	calls     map[string]int
+	diskCalls map[string]int
 }
 
-func (s *countingStatsLister) Stats(ctx context.Context, id string) (docker.Stats, error) {
+func (s *countingStatsLister) Stats(ctx context.Context, id string, includeDisk bool) (docker.Stats, error) {
 	s.mu.Lock()
 	s.calls[id]++
+	if includeDisk {
+		s.diskCalls[id]++
+	}
 	s.mu.Unlock()
-	return s.stubStatsLister.Stats(ctx, id)
+
+	return s.stubStatsLister.Stats(ctx, id, includeDisk)
 }
 
 func (s stubStatsLister) List(_ context.Context) ([]docker.Container, error) {
 	return s.containers, s.listErr
 }
 
-func (s stubStatsLister) SizedList(_ context.Context) ([]docker.Container, []int64, error) {
-	return s.containers, s.sizes, s.listErr
-}
-
-func (s stubStatsLister) Stats(_ context.Context, id string) (docker.Stats, error) {
+func (s stubStatsLister) Stats(_ context.Context, id string, _ bool) (docker.Stats, error) {
 	if err, ok := s.statsErr[id]; ok {
 		return docker.Stats{}, err
 	}
@@ -89,11 +89,10 @@ func TestSampleCollects(t *testing.T) {
 	containers := testContainers()
 	lister := stubStatsLister{
 		containers: containers,
-		sizes:      []int64{100, 200, 300},
 		stats: map[string]docker.Stats{
 			containers[0].ID: {
 				CPUPercent: 12.5, MemBytes: 200, MemLimit: 1000,
-				Restarts: 2, StartedAt: time.Now().Add(-time.Hour),
+				DiskBytes: 100, Restarts: 2, StartedAt: time.Now().Add(-time.Hour),
 			},
 			containers[1].ID: {
 				CPUPercent: 5, MemBytes: 100, MemLimit: 1000,
@@ -143,11 +142,18 @@ func TestSampleReadsEachContainerStatsOnceForMetricsAndFleet(t *testing.T) {
 	t.Parallel()
 
 	containers := testContainers()
-	lister := &countingStatsLister{stubStatsLister: testFleetLister(containers, false), calls: map[string]int{}}
+	lister := &countingStatsLister{
+		stubStatsLister: testFleetLister(containers, false),
+		calls:           map[string]int{},
+		diskCalls:       map[string]int{},
+	}
 	sampler, _ := testSampler(t, lister)
 	sampler.sample(context.Background())
 
-	for _, container := range containers {
+	for index, container := range containers {
+		if got := lister.diskCalls[container.ID]; (index < 2 && got != 1) || (index == 2 && got != 0) {
+			t.Errorf("disk scans for %s = %d, want managed only", container.ID, got)
+		}
 		if got := lister.calls[container.ID]; got != 1 {
 			t.Errorf("Stats(%s) calls = %d, want 1", container.ID, got)
 		}
@@ -160,7 +166,6 @@ func TestSampleSkipsFailedStats(t *testing.T) {
 	containers := testContainers()
 	lister := stubStatsLister{
 		containers: containers,
-		sizes:      []int64{100, 200, 300},
 		stats: map[string]docker.Stats{
 			containers[1].ID: {CPUPercent: 5, MemBytes: 100, MemLimit: 1000},
 		},
@@ -352,7 +357,6 @@ func TestRunSamplesUntilCancelled(t *testing.T) {
 
 	sampler, db := testSampler(t, stubStatsLister{
 		containers: testContainers(),
-		sizes:      []int64{100, 200, 300},
 		stats: map[string]docker.Stats{
 			testContainers()[0].ID: {CPUPercent: 1, MemBytes: 10, MemLimit: 100},
 			testContainers()[1].ID: {CPUPercent: 2, MemBytes: 20, MemLimit: 100},
@@ -448,7 +452,7 @@ type boundedStatsLister struct {
 	release chan struct{}
 }
 
-func (s *boundedStatsLister) Stats(ctx context.Context, _ string) (docker.Stats, error) {
+func (s *boundedStatsLister) Stats(ctx context.Context, _ string, _ bool) (docker.Stats, error) {
 	s.entered <- struct{}{}
 
 	select {
@@ -471,7 +475,7 @@ func TestFleetStatsBoundsProducers(t *testing.T) {
 	}
 
 	finished := make(chan map[string]docker.Stats, 1)
-	go func() { finished <- sampler.collectContainerStats(t.Context(), containers) }()
+	go func() { finished <- sampler.collectContainerStats(t.Context(), containers, nil) }()
 
 	for range 2 {
 		select {

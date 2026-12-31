@@ -44,7 +44,12 @@ func (s *Server) handleSecuritySummary(w nethttp.ResponseWriter, r *nethttp.Requ
 		writeServiceError(w, s.logger, err, "failed to load security summary")
 		return
 	}
-	writeJSON(w, s.logger, nethttp.StatusOK, summary)
+
+	w.Header().Set("Cache-Control", "private, no-store")
+	writeJSON(w, s.logger, nethttp.StatusOK, struct {
+		model.SecuritySummary
+		HostCheck *hostCheck `json:"host_check,omitempty"`
+	}{SecuritySummary: summary, HostCheck: readHostCheck(s.hostCheckFile, time.Now())})
 }
 
 func (s *Server) handleSecurityFindings(w nethttp.ResponseWriter, r *nethttp.Request) {

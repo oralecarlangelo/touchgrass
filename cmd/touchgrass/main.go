@@ -247,6 +247,7 @@ func newServeServer(
 	return http.New(http.Config{
 		Developer:       services.developer,
 		ClusterFile:     os.Getenv("TOUCHGRASS_CLUSTER_REPORT"),
+		HostCheckFile:   os.Getenv("TOUCHGRASS_HOST_CHECK_FILE"),
 		Machines:        services.machines,
 		Objects:         objects,
 		ObjectStorePath: objectStorePath,

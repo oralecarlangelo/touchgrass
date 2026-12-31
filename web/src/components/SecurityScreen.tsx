@@ -25,6 +25,7 @@ import {
 } from '@/components/ui/table';
 import ErrorState from './ErrorState.tsx';
 import CollectorStatus from './performance/CollectorStatus.tsx';
+import HostCheckPanel from './security/HostCheckPanel.tsx';
 import FindingDetail from './security/FindingDetail.tsx';
 import PolicyDialog from './security/PolicyDialog.tsx';
 import {
@@ -114,6 +115,7 @@ export function SecurityScreenView({
       )}
       {summary === null && summaryError === null && <Skeleton className="h-24 w-full" aria-label="Loading collector coverage" />}
 
+      {summary?.host_check && <HostCheckPanel key={summary.host_check.checked_at} check={summary.host_check} failed={summaryError !== null} />}
       {inactive && <p className="text-sm">Container monitoring is off. This view retains earlier incidents. VM coverage is unknown.{summary?.last_observed_at && <> Last observed {new Date(summary.last_observed_at).toLocaleString()}.</>}</p>}
       {summary && <p className="text-sm">{summary.collector_open === undefined ? 'Combined totals' : source === 'collector' ? 'Collector totals' : 'Workload totals'} · counts before filtering
         {summary.collector_open !== undefined && <> · Active collector incidents: {summary.collector_open}</>}

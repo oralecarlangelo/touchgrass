@@ -3356,6 +3356,17 @@ components:
       type: object
       required: [open, critical, high, suppressed, coverage_complete]
       properties:
+        host_check:
+          type: object
+          description: Optional operator-supplied aggregate snapshot. Counts may overlap.
+          required: [state]
+          properties:
+            label: { type: string }
+            checked_at: { type: string, format: date-time }
+            state: { type: string, enum: [ok, review, error, stale, unavailable] }
+            counts:
+              type: object
+              additionalProperties: { type: integer, minimum: 0 }
         inventory_at: { type: string, format: date-time }
         inventory_complete: { type: boolean }
         running_priority: { type: integer, minimum: 0, description: "Count matching inventory=priority. Check inventory_complete before interpreting a zero." }

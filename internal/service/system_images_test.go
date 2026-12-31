@@ -300,6 +300,43 @@ func TestSystemDeleteImage(t *testing.T) {
 	}
 }
 
+func TestDeleteImageStaleInventory(t *testing.T) {
+	t.Parallel()
+
+	for _, id := range []string{imgFree, imgB, imgWeb} {
+		t.Run(id, func(t *testing.T) {
+			t.Parallel()
+			system, editor := newEditorSystem(t)
+			editor.imagesErr = context.DeadlineExceeded
+			system.images = []model.ImageView{{ID: id}, {ID: imgC}}
+			_, err := system.DeleteImage(context.Background(), id)
+			want := 1
+
+			switch id {
+			case imgFree:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case imgB:
+				if !errors.Is(err, ErrNotFound) {
+					t.Fatalf("expected missing image, got %v", err)
+				}
+			case imgWeb:
+				want = 2
+
+				if !errors.Is(err, ErrConflict) {
+					t.Fatalf("expected conflict, got %v", err)
+				}
+			}
+
+			page := system.ImagePage(model.ImageQuery{})
+			if len(page.Images) != want || page.Total != want || (want == 1 && page.Images[0].ID != imgC) {
+				t.Fatalf("unexpected cached inventory: %+v", page)
+			}
+		})
+	}
+}
+
 func TestInUseMessage(t *testing.T) {
 	t.Parallel()
 
@@ -426,5 +463,34 @@ func TestSystemImageChangesNeedEditor(t *testing.T) {
 	system := testSystem(t, stubDaemonQuerier{})
 	if _, err := system.DeleteImage(context.Background(), "sha256:x"); err == nil {
 		t.Error("DeleteImage() without editor error = nil, want unavailable")
+	}
+}
+
+type overlappingImageList struct {
+	*fakeImageEditor
+	beforeReturn func()
+}
+
+func (d *overlappingImageList) Images(context.Context) ([]docker.Image, error) {
+	d.beforeReturn()
+	return []docker.Image{{ID: imgFree}}, nil
+}
+
+func TestImageListStartedBeforeDelete(t *testing.T) {
+	t.Parallel()
+	_, editor := newEditorSystem(t)
+	daemon := &overlappingImageList{fakeImageEditor: editor}
+	system := testSystem(t, daemon)
+	system.images = []model.ImageView{{ID: imgFree}}
+	daemon.beforeReturn = func() {
+		if _, err := system.DeleteImage(t.Context(), imgFree); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	system.refreshImages(t.Context())
+
+	if system.ImagePage(model.ImageQuery{}).Total != 0 || !system.ImagesFreshness().Stale {
+		t.Fatal("old image snapshot replaced a confirmed deletion")
 	}
 }

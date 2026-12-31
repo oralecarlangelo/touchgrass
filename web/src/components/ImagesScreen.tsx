@@ -49,7 +49,7 @@ export default function ImagesScreen({
   const dialogOpen = useRef(false);
   dialogOpen.current = actionOpen || pruneOpen;
 
-  const { data, loading, error, reload } = useImagesPage(query, onUnauthorized, () => dialogOpen.current);
+  const { data, loading, error, reload, forgetImage } = useImagesPage(query, onUnauthorized, () => dialogOpen.current);
 
   const queryRef = useRef(query);
   queryRef.current = query;
@@ -73,13 +73,14 @@ export default function ImagesScreen({
   const returnFocus = useCallback(() => { action?.returnTo?.focus(); }, [action]);
 
   async function finish(message: string): Promise<void> {
+    if (actionOpen && action?.kind === 'delete') forgetImage(action.image.id);
     toast.success(message);
     setActionOpen(false);
     setPruneOpen(false);
     setRevision((value) => value + 1);
     const result = await reload();
-    if (result !== null && result.images.length === 0 && queryRef.current.page > 1) {
-      change({ page: queryRef.current.page - 1 }, 'replace');
+    if (result !== null && result.page < queryRef.current.page) {
+      change({ page: result.page }, 'replace');
     }
   }
 

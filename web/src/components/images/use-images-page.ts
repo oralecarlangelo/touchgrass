@@ -9,6 +9,7 @@ export interface ImagesPage {
   data: ImagesResponse | null;
   loading: boolean;
   error: string | null;
+  forgetImage: (id: string) => void;
   // reload reads the current view again and resolves with what came back.
   reload: () => Promise<ImagesResponse | null>;
 }
@@ -78,5 +79,23 @@ export function useImagesPage(
 
   useEffect(() => () => request.cancel(), [request]);
 
-  return { data, loading, error, reload };
+  function forgetImage(id: string) {
+    setData((previous) => {
+      if (!previous) return previous;
+      const removed = previous.images.find((image) => image.id === id);
+      if (!removed) return previous;
+      const summary = { ...previous.summary };
+      summary.count--;
+      summary.size_bytes -= removed.size_bytes;
+      if (removed.containers > 0) summary.in_use_count--;
+      else summary.unused_count--;
+      if (removed.dangling && removed.containers === 0) {
+        summary.dangling_count--;
+        summary.dangling_bytes -= removed.size_bytes;
+      }
+      return { ...previous, images: previous.images.filter((image) => image.id !== id), total: previous.total - 1, summary };
+    });
+  }
+
+  return { data, loading, error, reload, forgetImage };
 }

@@ -194,6 +194,9 @@ func (s *System) DeleteImage(ctx context.Context, id string) (model.ImageChangeV
 
 	detail, err := inspectImage(ctx, editor, id)
 	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			s.forgetImage(id)
+		}
 		return model.ImageChangeView{}, err
 	}
 
@@ -208,10 +211,13 @@ func (s *System) DeleteImage(ctx context.Context, id string) (model.ImageChangeV
 
 	report, err := editor.RemoveImage(ctx, detail)
 	if err != nil {
+		if errors.Is(err, docker.ErrImageNotFound) {
+			s.forgetImage(detail.ID)
+		}
 		return model.ImageChangeView{}, imageChangeError(err)
 	}
 
-	s.afterImageChange(ctx)
+	s.forgetImage(detail.ID)
 
 	return model.ImageChangeView{Deleted: report.Deleted, Untagged: report.Untagged}, nil
 }
@@ -401,6 +407,22 @@ func inUseMessage(names []string) string {
 	}
 
 	return fmt.Sprintf("This image is used by %d %s (%s). Stop and remove them first.", len(names), noun, list)
+}
+
+// forgetImage applies confirmed removals immediately, even when Docker is
+// slow to list images. The storage worker reconciles shared layers and tags.
+func (s *System) forgetImage(id string) {
+	s.storageMu.Lock()
+	s.imageGeneration++
+	s.images = slices.DeleteFunc(s.images, func(img model.ImageView) bool { return img.ID == id })
+	s.imagesFreshness.Stale = true
+	s.imagesFreshness.LastErrorCategory = "refresh_pending"
+	s.storageMu.Unlock()
+
+	select {
+	case s.imageRefresh <- struct{}{}:
+	default:
+	}
 }
 
 // afterImageChange refreshes the cache now so the next list is correct;

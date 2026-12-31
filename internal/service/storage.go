@@ -75,6 +75,10 @@ func (s *System) runStorageRefresh(ctx context.Context, interval time.Duration) 
 }
 
 func (s *System) refreshImages(ctx context.Context) {
+	s.storageMu.RLock()
+	generation := s.imageGeneration
+	s.storageMu.RUnlock()
+
 	imagesCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
@@ -84,7 +88,13 @@ func (s *System) refreshImages(ctx context.Context) {
 	s.storageMu.Lock()
 	defer s.storageMu.Unlock()
 
+	// A delete completed while Docker was listing. Discard the older snapshot.
+	if generation != s.imageGeneration {
+		return
+	}
+
 	if err != nil {
+		s.logger.Warn("image cache refresh degraded", "error", err)
 		s.imagesFreshness.Stale = true
 		s.imagesFreshness.LastErrorCategory = storageCollectionFailed
 
@@ -100,23 +110,8 @@ func (s *System) refreshStorage(ctx context.Context) {
 	defer s.storageRefreshMu.Unlock()
 
 	observedAt := time.Now().UTC()
-	imagesCtx, cancelImages := context.WithTimeout(ctx, 5*time.Second)
-	images, imagesErr := s.collectImages(imagesCtx)
 
-	cancelImages()
-
-	if imagesErr == nil {
-		s.storageMu.Lock()
-		s.images = images
-		s.imagesFreshness = model.CollectionFreshness{ObservedAt: &observedAt, Complete: true}
-		s.storageMu.Unlock()
-	} else {
-		s.storageMu.Lock()
-		s.imagesFreshness.Stale = true
-		s.imagesFreshness.LastErrorCategory = storageCollectionFailed
-		s.storageMu.Unlock()
-		s.logger.Warn("image cache refresh degraded", "error", imagesErr)
-	}
+	s.refreshImages(ctx)
 
 	// Each of the four storage parts has its own daemon deadline; this outer
 	// bound only adds headroom and stays well under the 5 min refresh floor.

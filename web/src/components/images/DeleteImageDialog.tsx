@@ -8,7 +8,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { deleteImage, type ImageView } from '@/lib/api.ts';
+import { ApiError, deleteImage, type ImageView } from '@/lib/api.ts';
 import { formatBytes } from '@/lib/format.ts';
 import { closeAutoFocus, imageLabel, useImageAction, type ImageDialogProps } from './use-image-action.ts';
 
@@ -25,8 +25,16 @@ export default function DeleteImageDialog({
 
   async function confirm(): Promise<void> {
     if (image === null) return;
-    const ok = await action.run(async () => { await deleteImage(image.id); });
-    if (ok) onDone(`Deleted ${name}.`);
+    let message = `Deleted ${name}.`;
+    const ok = await action.run(async () => {
+      try {
+        await deleteImage(image.id);
+      } catch (err) {
+        if (!(err instanceof ApiError && err.status === 404 && err.code === 'not_found')) throw err;
+        message = `${name} was already gone.`;
+      }
+    });
+    if (ok) onDone(message);
   }
 
   return (

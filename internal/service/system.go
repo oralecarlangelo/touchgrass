@@ -67,6 +67,7 @@ type System struct {
 
 	storageMu        sync.RWMutex
 	storageRefreshMu sync.Mutex
+	imageGeneration  uint64
 	images           []model.ImageView
 	imagesFreshness  model.CollectionFreshness
 	storage          model.StorageUsage

@@ -188,6 +188,26 @@ describe('ImagesScreen', () => {
     expect(call?.url.pathname).toBe('/api/docker/images/sha256%3Afree');
   });
 
+  it.each([200, 404])('removes the exact row after a %i even if the list refresh fails', async (status) => {
+    let deleted = false;
+    handler = (url, init) => {
+      if (init?.method === 'DELETE') {
+        deleted = true;
+        return { status, body: status === 404 ? { code: 'not_found', error: 'Already gone' } : { deleted: 1 } };
+      }
+      if (deleted && url.pathname === '/api/docker/images') return { status: 503, body: { error: 'Refresh failed' } };
+    };
+    render(<ImagesScreen onUnauthorized={() => undefined} isAdmin />);
+    await screen.findByText('ghcr.io/owner/api');
+    fireEvent.click(within(openMenu('ghcr.io/owner/api:v3')).getByRole('menuitem', { name: /Delete image/ }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete image' }));
+    await screen.findByText('Refresh failed');
+    expect(screen.queryByText('ghcr.io/owner/api')).toBeNull();
+    expect(screen.getByText('ghcr.io/owner/web')).toBeTruthy();
+    expect(calls.filter((c) => c.method === 'DELETE')).toHaveLength(1);
+  });
+
   it('adds a name and reloads the page', async () => {
     render(<ImagesScreen onUnauthorized={() => undefined} isAdmin />);
     await screen.findByText('ghcr.io/owner/api');

@@ -143,11 +143,7 @@ func (s stubStatsLister) Inspect(_ context.Context, id string) (docker.Inspectio
 	return docker.Inspection{ID: id}, nil
 }
 
-func (s stubStatsLister) SizedList(_ context.Context) ([]docker.Container, []int64, error) {
-	return []docker.Container{}, []int64{}, nil
-}
-
-func (s stubStatsLister) Stats(_ context.Context, _ string) (docker.Stats, error) {
+func (s stubStatsLister) Stats(_ context.Context, _ string, _ bool) (docker.Stats, error) {
 	return docker.Stats{}, nil
 }
 

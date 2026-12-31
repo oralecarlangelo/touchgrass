@@ -349,7 +349,6 @@ func TestContainerEventCollectorClosesStreamOnPersistFailure(t *testing.T) {
 func testFleetLister(containers []docker.Container, failBlue bool) stubStatsLister {
 	lister := stubStatsLister{
 		containers: containers,
-		sizes:      []int64{100, 200, 300},
 		stats: map[string]docker.Stats{
 			containers[0].ID: {CPUPercent: 12.5, MemBytes: 200, MemLimit: 1000, Restarts: 2},
 			containers[1].ID: {CPUPercent: 5, MemBytes: 100, MemLimit: 1000, Restarts: 0},

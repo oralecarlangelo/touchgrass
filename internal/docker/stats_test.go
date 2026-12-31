@@ -1,10 +1,93 @@
 package docker
 
 import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/docker/docker/api/types/container"
+	"github.com/docker/docker/client"
 )
+
+func TestStatsRequestsDiskOnlyForManagedContainers(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name      string
+		disk      bool
+		response  string
+		wantDisk  int64
+		wantError bool
+	}{
+		{name: "managed", disk: true, response: `{"RestartCount":3,"SizeRw":79}`, wantDisk: 79},
+		{name: "observed", response: `{"RestartCount":3}`},
+		{name: "missing size is not zero", disk: true, response: `{"RestartCount":3}`, wantError: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			c := statsClient(t, tc.disk, tc.response)
+
+			got, err := c.Stats(t.Context(), "example", tc.disk)
+			if (err != nil) != tc.wantError {
+				t.Fatalf("Stats error = %v", err)
+			}
+
+			if !tc.wantError && (got.MemBytes != 123 || got.Restarts != 3 || got.DiskBytes != tc.wantDisk) {
+				t.Errorf("unexpected stats: %+v", got)
+			}
+		})
+	}
+}
+
+func statsClient(t *testing.T, disk bool, response string) *Client {
+	t.Helper()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+
+		body := `{"memory_stats":{"usage":123}}`
+
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/containers/example/stats"):
+			if r.URL.Query().Get("stream") != "0" {
+				t.Errorf("expected nonstreaming request: %s", r.URL)
+			}
+		case strings.HasSuffix(r.URL.Path, "/containers/example/json"):
+			if (r.URL.Query().Get("size") == "1") != disk {
+				t.Errorf("unexpected disk request: %s", r.URL)
+			}
+
+			body = response
+		default:
+			t.Errorf("unexpected request: %s", r.URL)
+		}
+
+		if _, err := io.WriteString(w, body); err != nil {
+			t.Error(err)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	engine, err := client.NewClientWithOpts(
+		client.WithHost("tcp://"+server.Listener.Addr().String()),
+		client.WithVersion("1.48"),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	c := Client{cli: engine, guard: newRequestGuard(requestGuardConfig{MaxConcurrent: 1})}
+
+	t.Cleanup(func() {
+		if err := c.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+
+	return &c
+}
 
 func TestCPUPercent(t *testing.T) {
 	t.Parallel()

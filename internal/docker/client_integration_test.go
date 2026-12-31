@@ -96,7 +96,7 @@ func TestClientListIntegration(t *testing.T) {
 		t.Skip("no running containers to stat")
 	}
 
-	stats, err := cli.Stats(context.Background(), containers[0].ID)
+	stats, err := cli.Stats(context.Background(), containers[0].ID, true)
 	if err != nil {
 		t.Fatalf("Stats() error = %v, want nil", err)
 	}

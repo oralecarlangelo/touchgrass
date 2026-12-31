@@ -20,7 +20,7 @@ type Stats struct {
 }
 
 // Stats collects a one-shot resource snapshot for id.
-func (c *Client) Stats(ctx context.Context, id string) (Stats, error) {
+func (c *Client) Stats(ctx context.Context, id string, includeDisk bool) (Stats, error) {
 	return guardedCall(ctx, c.guard, defaultDockerCallTimeout,
 		func(callCtx context.Context) (Stats, error) {
 			stats, err := c.statsJSON(callCtx, id)
@@ -28,12 +28,24 @@ func (c *Client) Stats(ctx context.Context, id string) (Stats, error) {
 				return Stats{}, err
 			}
 
-			info, err := c.cli.ContainerInspect(callCtx, id)
+			// Only managed services consume writable-layer bytes. Request them
+			// on the already bounded inspect, never a daemon-wide sized list.
+			info, _, err := c.cli.ContainerInspectWithRaw(callCtx, id, includeDisk)
 			if err != nil {
 				return Stats{}, fmt.Errorf("inspecting container %s: %w", shortID(id), err)
 			}
 
+			if info.ContainerJSONBase == nil || (includeDisk && info.SizeRw == nil) {
+				return Stats{}, fmt.Errorf("incomplete inspection for container %s", shortID(id))
+			}
+
+			var disk int64
+			if includeDisk {
+				disk = *info.SizeRw
+			}
+
 			return Stats{
+				DiskBytes:  disk,
 				CPUPercent: cpuPercent(stats),
 				MemBytes:   memUsage(stats),
 				MemLimit:   stats.MemoryStats.Limit,
@@ -41,27 +53,6 @@ func (c *Client) Stats(ctx context.Context, id string) (Stats, error) {
 				StartedAt:  startedAt(info),
 			}, nil
 		})
-}
-
-// SizedList lists running containers with writable-layer sizes for disk use.
-func (c *Client) SizedList(ctx context.Context) ([]Container, []int64, error) {
-	summaries, err := guardedCall(ctx, c.guard, defaultDockerCallTimeout,
-		func(callCtx context.Context) ([]container.Summary, error) {
-			return c.cli.ContainerList(callCtx, container.ListOptions{All: false, Size: true})
-		})
-	if err != nil {
-		return nil, nil, fmt.Errorf("listing containers with size: %w", err)
-	}
-
-	containers := make([]Container, 0, len(summaries))
-	sizes := make([]int64, 0, len(summaries))
-
-	for _, summary := range summaries {
-		containers = append(containers, fromSummary(summary))
-		sizes = append(sizes, summary.SizeRw)
-	}
-
-	return containers, sizes, nil
 }
 
 // statsJSON fetches one stats snapshot without streaming.

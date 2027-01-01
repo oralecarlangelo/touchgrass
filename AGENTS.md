@@ -30,6 +30,31 @@ dependency or permission to add a project-specific code path.
 
 Before any Go coding, review, debugging, troubleshooting, or setup task, load the `samber/cc-skills-golang@golang-how-to` skill first — it routes to whichever other Go skills the task needs.
 
+## Backup and release standards
+
+When changing a deployment, backup job or retention policy, follow the
+[recovery checklist](docs-site/databases.md#release-recovery-checklist).
+Keep enforcement in the project's release tooling. Monitoring must remain optional.
+
+- Record the recovery owner, acceptable data loss and downtime, storage
+  location, free-space floor, backup schedule, retention and restore procedure.
+  Confirm the storage policy before copying data off the host.
+- For PostgreSQL, schedule logical backups away from builds and traffic peaks.
+  Pair continuous WAL archiving with tested physical base backups. Give each
+  backup set one scheduler and one retention owner. Limit CPU and I/O.
+- Skip a fresh dump only for a proven code-only release or compatible rollback
+  with current restore evidence and a verified recovery point. Compare live
+  and candidate migration inputs and the database ledger. Check for data
+  changes outside migrations. A source diff alone is insufficient.
+- For migrations, bulk repairs, financial changes or uncertainty, require a
+  fresh verified backup before writing. Stop if protection fails. Preserve
+  incident copies, the last recoverable chain and the previous working image.
+- Test isolated restore, missing WAL, stale backups, disk pressure and
+  application rollback. Never rewind a live database as a release test.
+- Compare equivalent full release cycles in Fleet and Performance. Record
+  phase durations, CPU averages and peaks, sample interval, disk headroom,
+  health checks and rollback evidence. Flag missing samples and redact secrets.
+
 ## Required Go skills
 
 Beyond routing, these always apply to Go work here: `golang-project-layout`,

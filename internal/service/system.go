@@ -67,7 +67,7 @@ type System struct {
 
 	storageMu        sync.RWMutex
 	storageRefreshMu sync.Mutex
-	imageGeneration  uint64
+	imageRead        chan struct{}
 	images           []model.ImageView
 	imagesFreshness  model.CollectionFreshness
 	storage          model.StorageUsage
@@ -164,14 +164,8 @@ func (s *System) PruneImages(ctx context.Context) (model.ImagePruneView, error) 
 
 	s.logger.Info("pruned dangling images", "deleted", report.Deleted, "reclaimed", report.ReclaimedBytes)
 	s.storageMu.Lock()
-	s.imagesFreshness.Stale = true
-	s.imagesFreshness.LastErrorCategory = "refresh_pending"
+	s.invalidateImagesLocked(true)
 	s.storageMu.Unlock()
-
-	select {
-	case s.imageRefresh <- struct{}{}:
-	default:
-	}
 
 	return model.ImagePruneView{
 		Deleted:        report.Deleted,

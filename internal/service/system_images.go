@@ -413,15 +413,23 @@ func inUseMessage(names []string) string {
 // slow to list images. The storage worker reconciles shared layers and tags.
 func (s *System) forgetImage(id string) {
 	s.storageMu.Lock()
-	s.imageGeneration++
 	s.images = slices.DeleteFunc(s.images, func(img model.ImageView) bool { return img.ID == id })
+	s.invalidateImagesLocked(true)
+	s.storageMu.Unlock()
+}
+
+// Invalidate the in-flight read before queuing reconciliation. The previous
+// caller still closes its completion channel, but can no longer publish.
+func (s *System) invalidateImagesLocked(queue bool) {
+	s.imageRead = nil
 	s.imagesFreshness.Stale = true
 	s.imagesFreshness.LastErrorCategory = "refresh_pending"
-	s.storageMu.Unlock()
 
-	select {
-	case s.imageRefresh <- struct{}{}:
-	default:
+	if queue {
+		select {
+		case s.imageRefresh <- struct{}{}:
+		default:
+		}
 	}
 }
 
@@ -429,8 +437,7 @@ func (s *System) forgetImage(id string) {
 // a failed refresh leaves it marked stale.
 func (s *System) afterImageChange(ctx context.Context) {
 	s.storageMu.Lock()
-	s.imagesFreshness.Stale = true
-	s.imagesFreshness.LastErrorCategory = "refresh_pending"
+	s.invalidateImagesLocked(false)
 	s.storageMu.Unlock()
 
 	s.refreshImages(context.WithoutCancel(ctx))

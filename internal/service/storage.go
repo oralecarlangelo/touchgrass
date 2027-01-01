@@ -78,7 +78,9 @@ func (s *System) runStorageRefresh(ctx context.Context, interval time.Duration) 
 }
 
 func nextStorageDelay(now time.Time, interval time.Duration) time.Duration {
-	const phase = 2*time.Minute + 35*time.Second
+	// A normal cycle needs ~23s of pacing before the final volume walk.
+	// Leave room for daemon time on both sides of the minute boundary.
+	const phase = 2*time.Minute + 13*time.Second
 
 	anchor := now.UTC().Add(-phase).Truncate(interval).Add(phase)
 

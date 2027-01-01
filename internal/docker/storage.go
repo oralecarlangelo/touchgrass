@@ -112,13 +112,12 @@ func collectStorageParts(ctx context.Context, guard *requestGuard, api diskUsage
 	missing := []string{}
 	haveLayers := false
 
-	for _, part := range storageParts {
+	for i, part := range storageParts {
+		waitStorageGap(ctx, time.Duration(len(storageParts)-i)*timeout)
+
 		started := time.Now()
 
-		usage, err := guardedCall(ctx, guard, timeout,
-			func(callCtx context.Context) (types.DiskUsage, error) {
-				return api.DiskUsage(callCtx, types.DiskUsageOptions{Types: []types.DiskUsageObject{part.object}})
-			})
+		usage, err := part.query(ctx, guard, api, timeout)
 		if err != nil {
 			failures = append(failures, StoragePartError{Part: part.name, Duration: time.Since(started), Err: err})
 			missing = append(missing, part.name)
@@ -152,6 +151,38 @@ func collectStorageParts(ctx context.Context, guard *requestGuard, api diskUsage
 	return result, nil
 }
 
+// The image inventory immediately precedes this scan. Give Docker a short
+// break after it and between each accounting call, outside the storage permit.
+// Spend only refresh headroom, reserving every remaining part's full timeout.
+func waitStorageGap(ctx context.Context, remaining time.Duration) {
+	const gap = 2 * time.Second
+
+	deadline, ok := ctx.Deadline()
+	if !ok || time.Until(deadline) < remaining+gap+time.Second {
+		return
+	}
+
+	select {
+	case <-ctx.Done():
+	case <-time.After(gap):
+	}
+}
+
+func (p storagePart) query(
+	ctx context.Context,
+	guard *requestGuard,
+	api diskUsageAPI,
+	timeout time.Duration,
+) (types.DiskUsage, error) {
+	if err := ctx.Err(); err != nil {
+		return types.DiskUsage{}, err
+	}
+
+	return guardedCall(ctx, guard, timeout, func(callCtx context.Context) (types.DiskUsage, error) {
+		return api.DiskUsage(callCtx, types.DiskUsageOptions{Types: []types.DiskUsageObject{p.object}})
+	})
+}
+
 func knownSize(size int64) *int64 {
 	if size < 0 {
 		return nil
@@ -161,7 +192,13 @@ func knownSize(size int64) *int64 {
 }
 
 func summarizeStorage(usage types.DiskUsage) model.StorageUsage {
-	result := model.StorageUsage{SampledAt: time.Now().UTC(), ImageLayersBytes: knownSize(usage.LayersSize), Entries: []model.StorageEntry{}}
+	rows := len(usage.Containers) + len(usage.Volumes) + len(usage.BuildCache)
+	result := model.StorageUsage{
+		SampledAt:        time.Now().UTC(),
+		ImageLayersBytes: knownSize(usage.LayersSize),
+		Entries:          make([]model.StorageEntry, 0, rows),
+	}
+
 	for _, item := range usage.Containers {
 		if item == nil {
 			continue

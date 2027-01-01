@@ -34,9 +34,9 @@ func TestStoragePhase(t *testing.T) {
 		name                           string
 		startup, interval, first, next time.Duration
 	}{
-		{"short startup", 15 * time.Second, time.Minute, 155 * time.Second, 455 * time.Second},
-		{"long startup", 180 * time.Second, 5 * time.Minute, 455 * time.Second, 755 * time.Second},
-		{"long interval", 30 * time.Second, 10 * time.Minute, 155 * time.Second, 755 * time.Second},
+		{"short startup", 15 * time.Second, time.Minute, 133 * time.Second, 433 * time.Second},
+		{"long startup", 180 * time.Second, 5 * time.Minute, 433 * time.Second, 733 * time.Second},
+		{"long interval", 30 * time.Second, 10 * time.Minute, 133 * time.Second, 733 * time.Second},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -112,7 +112,7 @@ func TestStorageDelayedTick(t *testing.T) {
 
 		synctest.Wait()
 
-		time.Sleep(154 * time.Second)
+		time.Sleep(132 * time.Second)
 
 		system.imageRefresh <- struct{}{}
 
@@ -120,7 +120,7 @@ func TestStorageDelayedTick(t *testing.T) {
 		time.Sleep(301 * time.Second)
 		synctest.Wait()
 
-		want := []time.Time{start, start.Add(158 * time.Second), start.Add(455 * time.Second)}
+		want := []time.Time{start, start.Add(136 * time.Second), start.Add(433 * time.Second)}
 		if !slices.EqualFunc(daemon.starts, want, time.Time.Equal) {
 			t.Fatalf("starts = %v, want %v", daemon.starts, want)
 		}

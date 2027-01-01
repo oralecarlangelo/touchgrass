@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
-	"time"
 
 	"github.com/oralecarlangelo/touchgrass/internal/model"
 	"github.com/oralecarlangelo/touchgrass/internal/store"
@@ -21,7 +20,7 @@ func EvaluateResources(ctx context.Context, db *store.DB, samples []model.Resour
 			continue
 		}
 
-		history, err := db.Resources(ctx, s.ID, s.At.Add(-64*time.Minute))
+		history, err := db.ResourceAlertHistory(ctx, s)
 		if err != nil {
 			return fmt.Errorf("reading resource history: %w", err)
 		}
@@ -48,7 +47,7 @@ const (
 )
 
 func resourceDecisions(s model.ResourceSample, history []model.ResourceSample) []store.ResourceDecision {
-	var recent [65]model.ResourceSample
+	var recent [store.ResourceAlertMinutes]model.ResourceSample
 
 	for _, row := range history {
 		if row.ServiceID != s.ServiceID || row.Generation != s.Generation || row.ID != s.ID {

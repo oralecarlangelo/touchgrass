@@ -20,7 +20,7 @@ describe('abortable fleet requests', () => {
     expect(page).toEqual({ containers: [], freshness });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledWith(
-      '/api/system/containers?limit=41&offset=40&sort=project&filter=stopped&q=sample+%26+worker',
+      '/api/system/containers?limit=41&offset=40&sort=project&coverage=projects&filter=stopped&q=sample+%26+worker',
       expect.objectContaining({ signal: controller.signal }),
     );
   });

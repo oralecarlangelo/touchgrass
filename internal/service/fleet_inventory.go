@@ -510,6 +510,11 @@ func (f *FleetInventory) Summary(ctx context.Context) (model.InventorySummary, e
 	return summary, nil
 }
 
+// ProjectCoverage uses the Fleet runtime sample window of three 30-second intervals.
+func (f *FleetInventory) ProjectCoverage(ctx context.Context, now time.Time) ([]model.ProjectCoverage, error) {
+	return f.containers.ProjectCoverage(ctx, now.Add(-90*time.Second), now)
+}
+
 // PostureSummary reads counts without loading individual inventory rows.
 func (f *FleetInventory) PostureSummary(ctx context.Context) (model.InventorySummary, model.InventoryPosture, error) {
 	summary, posture, err := f.containers.PostureSummary(ctx)

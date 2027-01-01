@@ -1901,6 +1901,15 @@ paths:
           in: query
           description: Use summary for current inventory totals and freshness. List filters and paging apply only to inventory rows.
           schema: { type: string, enum: [summary] }
+        - name: coverage
+          in: query
+          description: Include all current local project counts independent of row filters and pagination.
+          schema: { type: string, enum: [projects] }
+        - name: project
+          in: query
+          allowEmptyValue: true
+          description: Exact Compose project label. An empty value selects containers outside Compose.
+          schema: { type: string }
         - name: classification
           in: query
           schema: { type: string, enum: [managed, approved_observed, unknown, ignored, missing_expected] }
@@ -1942,6 +1951,24 @@ paths:
                       containers:
                         type: array
                         items: { $ref: '#/components/schemas/FleetContainer' }
+                      coverage:
+                        type: object
+                        required: [as_of, projects]
+                        properties:
+                          as_of: { type: string, format: date-time }
+                          projects:
+                            type: array
+                            items:
+                              type: object
+                              required: [project, recent, stale, missing, stopped, absent, managed]
+                              properties:
+                                project: { type: string, description: Empty for standalone containers }
+                                recent: { type: integer, minimum: 0, description: Running with CPU and memory sampled within 90 seconds }
+                                stale: { type: integer, minimum: 0, description: Running with an older sample }
+                                missing: { type: integer, minimum: 0, description: Running without a usable sample }
+                                stopped: { type: integer, minimum: 0, description: Present but not running }
+                                absent: { type: integer, minimum: 0, description: Expected but absent from current inventory }
+                                managed: { type: integer, minimum: 0, description: Present and classified as managed }
                       freshness: { $ref: '#/components/schemas/ContainerFreshness' }
                   - type: object
                     required: [total, critical, unknown, stopped, freshness]

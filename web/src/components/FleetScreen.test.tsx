@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import FleetScreen from './FleetScreen.tsx';
@@ -74,4 +74,56 @@ it('can show VM and Kubernetes reports without Docker or a CPU recommendation', 
   expect(screen.queryByText('Docker inventory heartbeat')).toBeNull();
   expect(screen.queryByText('Docker daemon')).toBeNull();
   expect(screen.queryByText('Top container CPU')).toBeNull();
+});
+
+it('shows coverage beyond the page and drills into exact projects without another inventory poll', async () => {
+  const at = new Date().toISOString();
+  const counts = { recent: 0, stale: 0, missing: 0, stopped: 0, absent: 0, managed: 0 };
+  const coverage = {
+    as_of: at,
+    projects: [
+      { ...counts, project: 'shop', recent: 40, managed: 2 },
+      { ...counts, project: 'shop-dev', stale: 1, missing: 1, stopped: 2, absent: 1 },
+      { ...counts, project: '', recent: 1 },
+    ],
+  };
+  const requests: URLSearchParams[] = [];
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+    const url = new URL(input, 'http://localhost');
+    if (url.pathname !== '/api/system/containers') return new Response(null, { status: 503 });
+    requests.push(url.searchParams);
+    return Response.json({
+      containers: [], coverage,
+      freshness: { reconciled_at: at, complete: false, stale: true, observed_count: 45 },
+    });
+  }));
+
+  const noop = () => undefined;
+  render(<FleetScreen isAdmin={false} onUnauthorized={noop} onSelectContainer={noop} onSelectService={noop} />);
+
+  const summary = (await screen.findByText('Project coverage')).closest('summary')!;
+  expect(summary.textContent).toContain('2 Compose projects + standalone');
+  expect(summary.textContent).toContain('Last known');
+  expect(summary.textContent).toContain('41/43 running with recent samples');
+  expect(summary.textContent).toContain('1 stale');
+  expect(summary.textContent).toContain('1 without samples');
+  expect(summary.textContent).toContain('2 stopped');
+  expect(summary.textContent).toContain('1 absent');
+  expect(summary.textContent).toContain('2 managed');
+  fireEvent.click(summary);
+  fireEvent.change(screen.getByLabelText('Search projects'), { target: { value: 'SHOP-DEV' } });
+  expect(screen.queryByRole('button', { name: /^shop / })).toBeNull();
+  expect(requests).toHaveLength(1);
+  expect(requests[0].get('coverage')).toBe('projects');
+  fireEvent.click(screen.getByRole('button', { name: /^shop-dev/ }));
+  await waitFor(() => expect(requests[1]?.get('project')).toBe('shop-dev'));
+  expect(requests[1].get('offset')).toBe('0');
+  fireEvent.click(summary);
+  fireEvent.click(screen.getByRole('button', { name: /^Standalone containers/ }));
+  await waitFor(() => expect(requests[2]?.get('project')).toBe(''));
+  fireEvent.click(screen.getByRole('button', { name: 'Clear project' }));
+  await waitFor(() => expect(requests[3]?.has('project')).toBe(false));
+  expect(requests).toHaveLength(4);
+  expect(screen.queryByRole('button', { name: 'Manage' })).toBeNull();
 });

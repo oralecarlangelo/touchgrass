@@ -46,6 +46,79 @@ Every backup can be re-verified from the list (checksum, then
 `pg_restore --list` over the dump), and every backup writes a
 `db_backup` audit entry.
 
+## Release recovery checklist
+
+Use this checklist in each project's deployment runbook. Touch Grass manages
+logical dumps and reports host activity. The project's backup tools and
+release scripts must implement physical backups, write-ahead log (WAL)
+archiving and the release checks below.
+
+### Choose the release path
+
+| Question | If yes | If no or unknown |
+| --- | --- | --- |
+| Are the active and candidate schema, migration files, tool versions and configuration identical, with every migration accounted for in the live ledger? | Check for other writes | Take a fresh backup |
+| Is the release free of backfills, startup data changes, financial repairs and destructive scripts? | Check recovery | Take a fresh backup |
+| Are the scheduled dump, isolated restore test and physical base current, with an unbroken WAL archive for this cluster and timeline? | Create a named restore point | Take a fresh backup |
+| Did the segment containing the point finish archiving and pass verification? | Record the release ID, point, WAL position and base ID, then skip the extra dump | Take a fresh backup |
+
+For a fresh backup, check available space, write to a temporary file, verify
+the archive listing and checksum, then publish it. Stop before writes if
+verification fails. For a risky change, rehearse the recovery procedure and
+confirm that the backup covers all affected databases and dependencies.
+
+### Set a policy for each project
+
+Record the owner, maximum acceptable data loss, recovery time, timezone and
+where the copies live. Local copies share the host's failure risk. Losing
+the disk can destroy production and every local recovery point together.
+
+An example for a PostgreSQL service with frequent releases follows. Adjust
+the numbers to measured write volume, available space and recovery targets.
+
+| Protection | Example schedule | What to retain |
+| --- | --- | --- |
+| Logical dump | Daily at 03:00 local time | Seven daily, four Sunday and three first-of-month copies, reusing overlaps |
+| Physical base | Wednesday and Sunday at 05:10 | Two generations that passed isolated recovery |
+| WAL | Stream continuously and monitor lag and gaps | All segments needed from the oldest retained base through the latest point |
+| Change backup | Before migrations or manual data changes | Five routine release copies. Protect incident and manual copies separately |
+| Restore test | Weekly for logical dumps and after every physical backup | Record verification time, recovery duration and results |
+
+A logical dump cannot serve as the base for WAL replay. Verify the physical
+backup manifest, cluster identity and timeline. Test replay **past the end
+of the base backup** to a known target. Check the exact replay position and
+a known transaction. A missing segment invalidates recovery across the gap.
+Keep the last working chain and establish a new verified base before resuming
+skips. Expire WAL only after accounting for every retained recovery target.
+
+Use one scheduler per backup set. If an external scheduler takes over, first
+verify its backup and restore, then disable the duplicate interval. Keep
+protected files outside directories subject to count-based trimming. Stagger
+jobs, prevent overlap, cap client CPU and transfer rate, and measure the
+database process separately. Reserve space for a new backup, an expanded
+restore and normal database growth. Alert on missed jobs, old restore tests,
+archive lag, low space and unexpected fallback dumps.
+
+### Rehearse and measure
+
+1. Restore to an isolated database with empty storage, no production mounts
+   and no outbound connections. The console's **Restore** action targets
+   the configured live database. Keep it out of this drill. Check table
+   counts, indexes, migrations and application invariants.
+2. Test a missing WAL segment, stale receipt and low disk space on disposable
+   fixtures. Confirm fallback to a verified dump or a stop before changes.
+3. Deploy a compatible test image, switch back to the previous image and
+   check health and persisted writes. An application rollback leaves the
+   database in place. If the old app cannot read the new schema, stop and
+   use the reviewed database recovery plan.
+4. Compare a baseline and candidate under similar traffic and cache conditions.
+   In **Fleet** record host and container CPU before, during and after release.
+   In **Performance** check database load when configured. Align samples with
+   the release log for pull, recovery check or dump, migration, cutover and
+   health checks. Record mean and peak CPU, sampling interval, total duration,
+   free disk and request failures. Mark gaps in coverage. Shorter releases
+   can still have high peaks.
+
 ## Restores
 
 The Restore button takes a backup filename (typed to confirm) and
@@ -63,10 +136,8 @@ runs, in order:
 
 Plan restores off-peak: the app errors from step 2 until step 4
 completes (minutes at scale). Every restore writes a `db_restore`
-audit entry. Before the first real restore, run the drill:
-confirm the newest backup verifies, restore off-peak, confirm the
-app recovers (health 200, a smoke login), and keep the auto safety
-backup until sign-off.
+audit entry. Rehearse in isolation first. After an authorized live restore, check
+application health and login, then keep the safety backup until sign-off.
 
 ## Jobs
 

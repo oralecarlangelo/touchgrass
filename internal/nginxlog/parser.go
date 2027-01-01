@@ -162,7 +162,7 @@ func (p Parser) normalizeRouteFamily(value string) string {
 func normalizeUpstream(value string) string {
 	value = strings.TrimSpace(value)
 	if value == "" || value == "-" {
-		return "none"
+		return model.UpstreamNone
 	}
 	if len(value) > 64 || strings.ContainsAny(value, ",; ") || strings.ContainsFunc(value, unicode.IsControl) {
 		return "multiple"

@@ -16,7 +16,7 @@ afterEach(() => {
 });
 
 it('keeps missing HTTP observations distinct from sampled zero', () => {
-  const snapshot = { request_count: 0, error_count: 0, error_rate: 0, average_ms: 0, p50_ms: 0, p95_ms: 0, p99_ms: 0 };
+  const snapshot = { request_count: 0, error_count: 0, error_rate: 0, average_ms: 0, average_upstream_ms: null, average_header_ms: null, average_response_bytes: 0, over_5s_count: 0, p50_ms: 0, p95_ms: 0, p99_ms: 0, p50_above_5s: false, p95_above_5s: false, p99_above_5s: false };
   const summary = { ...snapshot, start: '2026-02-01T01:00:00Z', end: '2026-02-01T01:10:00Z', resolution: 'minute' as const, previous: snapshot, anomalies: [] };
   const panel = render(<PerformanceSummary summary={summary} routes={null} />);
   expect(screen.getByText(/No HTTP samples/)).toBeTruthy();

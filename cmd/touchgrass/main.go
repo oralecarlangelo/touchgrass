@@ -358,11 +358,10 @@ func runServe(args []string) error {
 		services: serviceStore, docker: dockerClient, db: db, cfg: cfg, logger: logger,
 	}
 	performance := service.NewPerformance(service.PerformanceConfig{
-		RouteLabels: strings.Split(cfg.RouteLabels, ","),
-		Services:    serviceStore,
-		Store:       store.NewPerformanceStore(db),
-		Metrics:     store.NewMetricStore(db),
-		Deploys:     deployStore,
+		Services: serviceStore,
+		Store:    store.NewPerformanceStore(db),
+		Metrics:  store.NewMetricStore(db),
+		Deploys:  deployStore,
 	})
 	audit := service.NewAudit(serviceStore, store.NewAuditStore(db))
 	sampler := newSampler(wiring, performance, audit)

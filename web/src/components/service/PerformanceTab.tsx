@@ -28,6 +28,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import ErrorState from '../ErrorState.tsx';
+import CompareWindow from '../performance/CompareWindow.tsx';
 import CorrelationTimeline from '../performance/CorrelationTimeline.tsx';
 import DependencyPanels from '../performance/DependencyPanels.tsx';
 import { DetailsPanel, PanelError } from '../performance/PerformancePanel.tsx';
@@ -49,6 +50,7 @@ import {
 import { formatBytes, formatDuration } from '@/lib/format.ts';
 import { runtimeSampleStale } from '@/lib/heartbeat.ts';
 import { investigationHref } from '@/lib/investigation.ts';
+import { comparisonStart } from '@/lib/performance.ts';
 import { usePanelRead } from '@/lib/use-panel-read.ts';
 
 const seriesConfig = {
@@ -94,7 +96,7 @@ function shortTime(value: string): string {
   return parsed.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
-function selectedFilters(serviceId: string, hours: number, windowEnd: number): PerformanceFilters {
+function selectedFilters(serviceId: string, hours: number, windowEnd: number, compareFrom: string): PerformanceFilters {
   const end = new Date(windowEnd);
   const start = new Date(end.getTime() - hours * 60 * 60 * 1000);
 
@@ -102,6 +104,7 @@ function selectedFilters(serviceId: string, hours: number, windowEnd: number): P
     serviceId,
     start: start.toISOString(),
     end: end.toISOString(),
+    compareStart: comparisonStart(compareFrom, start, end),
     resolution: 'auto',
     sort: 'p95_ms',
     limit: 50,
@@ -279,11 +282,12 @@ export default function PerformanceTab({
 }) {
   const [hours, setHours] = useState(1);
   const [windowEnd, setWindowEnd] = useState(Date.now);
+  const [compareFrom, setCompareFrom] = useState('');
   const [timelineOpen, setTimelineOpen] = useState(false);
   const [routesOpen, setRoutesOpen] = useState(false);
   const [dependenciesOpen, setDependenciesOpen] = useState(false);
-  const filters = useMemo(() => selectedFilters(serviceId, hours, windowEnd), [serviceId, hours, windowEnd]);
-  const scope = `${serviceId}:${hours}`;
+  const filters = useMemo(() => selectedFilters(serviceId, hours, windowEnd, compareFrom), [serviceId, hours, windowEnd, compareFrom]);
+  const scope = `${serviceId}:${hours}:${compareFrom}`;
   const hasService = serviceId.trim() !== '';
 
   const readMetrics = useCallback((signal: AbortSignal) => fetchMetrics(serviceId, signal), [serviceId]);
@@ -349,6 +353,8 @@ export default function PerformanceTab({
         </Button>
       </div>
 
+      <CompareWindow value={compareFrom} filters={filters} onChange={setCompareFrom} />
+
       <PanelError name="performance summary" error={summary.error} retry={summary.retry} />
       {summary.data !== null ? (
         <PerformanceSummary stale={summary.error !== null} summary={summary.data} routes={routes.data} />
@@ -366,7 +372,9 @@ export default function PerformanceTab({
       <DetailsPanel title="HTTP routes" description="Compare total time, slow responses and errors" onChange={setRoutesOpen}>
         <PanelError name="HTTP routes" error={routes.error} retry={routes.retry} />
         {routes.loading && routes.data === null && <p role="status">Loading routes…</p>}
-        {routes.data !== null && <RouteTable routes={routes.data} />}
+        {routes.data !== null && (
+          <RouteTable routes={routes.data} filters={filters} onUnauthorized={onUnauthorized} />
+        )}
       </DetailsPanel>
       <DetailsPanel title="Database signals" description="Review PostgreSQL and Redis samples" onChange={setDependenciesOpen}>
         <PanelError name="PostgreSQL" error={postgres.error} retry={postgres.retry} />

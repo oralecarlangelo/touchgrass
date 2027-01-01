@@ -152,26 +152,14 @@ func (s *PerformanceStore) listHTTP(ctx context.Context, table, prefix string, q
 	if limit <= 0 || limit > 10000 {
 		limit = 1000
 	}
+
+	where, args := httpRangeFilter(query)
 	// #nosec G201 -- table and prefix are private constants supplied only by ListHTTP and ListHTTPHourly.
 	statement := fmt.Sprintf(`SELECT bucket_start, service_id, environment, method, route_family,
 		upstream, status_class, request_count, error_count, duration_total_ms,
 		upstream_connect_total_ms, upstream_header_total_ms, upstream_response_total_ms,
 		bytes_sent, request_bytes, h_10, h_25, h_50, h_100, h_250, h_500, h_1000,
-		h_2500, h_5000, h_inf FROM %s WHERE %sbucket_start >= ? AND bucket_start < ?`, table, prefix)
-	args := []any{formatFixedTime(query.Start.UTC()), formatFixedTime(query.End.UTC())}
-	if query.ServiceID != "" {
-		statement += " AND service_id = ?"
-		args = append(args, query.ServiceID)
-	}
-	// Isolate client estimates before applying the read budget. HTTP alerts,
-	// health summaries and timelines must never include browser observations.
-	if query.BrowserKind != "" {
-		statement += " AND method = ?"
-
-		args = append(args, query.BrowserKind)
-	} else {
-		statement += " AND method NOT IN ('PAGE','NAV','LOAD')"
-	}
+		h_2500, h_5000, h_inf FROM %s WHERE %s%s`, table, prefix, where)
 	statement += " ORDER BY bucket_start, service_id, method, route_family, upstream, status_class LIMIT ?"
 	args = append(args, limit)
 
@@ -193,6 +181,88 @@ func (s *PerformanceStore) listHTTP(ctx context.Context, table, prefix string, q
 		return nil, fmt.Errorf("iterating HTTP buckets: %w", err)
 	}
 	return buckets, nil
+}
+
+// httpRangeFilter builds the bound conditions shared by every HTTP read.
+func httpRangeFilter(query model.PerformanceRange) (string, []any) {
+	conditions := []string{"bucket_start >= ?", "bucket_start < ?"}
+	args := []any{formatFixedTime(query.Start.UTC()), formatFixedTime(query.End.UTC())}
+
+	// Isolate client estimates before applying the read budget. HTTP alerts,
+	// health summaries and timelines must never include browser observations.
+	if query.BrowserKind == "" {
+		conditions = append(conditions, "method NOT IN ('PAGE','NAV','LOAD')")
+	}
+
+	for _, filter := range []struct{ column, value string }{
+		{column: "service_id", value: query.ServiceID},
+		{column: "method", value: query.BrowserKind},
+		{column: "method", value: query.Method},
+		{column: "route_family", value: query.RouteFamily},
+	} {
+		if filter.value != "" {
+			conditions = append(conditions, filter.column+" = ?")
+			args = append(args, filter.value)
+		}
+	}
+
+	return strings.Join(conditions, " AND "), args
+}
+
+// SumHTTP totals minute buckets by method, route and upstream. It covers the
+// whole range: query.Limit does not apply, because the number of groups is
+// bounded by the reviewed route labels and not by the length of the range.
+func (s *PerformanceStore) SumHTTP(ctx context.Context, query model.PerformanceRange) ([]model.HTTPMetricBucket, error) {
+	return s.sumHTTP(ctx, "http_metric_buckets", "", query)
+}
+
+// SumHTTPHourly totals hourly rollups the way SumHTTP totals minute buckets.
+func (s *PerformanceStore) SumHTTPHourly(ctx context.Context, query model.PerformanceRange) ([]model.HTTPMetricBucket, error) {
+	return s.sumHTTP(ctx, "performance_hourly_rollups", "source = 'http' AND ", query)
+}
+
+// sumHTTP leaves the dimensions it sums over (bucket start, service,
+// environment and status class) at their zero values.
+func (s *PerformanceStore) sumHTTP(ctx context.Context, table, prefix string, query model.PerformanceRange) ([]model.HTTPMetricBucket, error) {
+	where, args := httpRangeFilter(query)
+	// #nosec G201 -- table and prefix are private constants supplied only by SumHTTP and SumHTTPHourly.
+	statement := fmt.Sprintf(`SELECT method, route_family, upstream, SUM(request_count), SUM(error_count),
+		SUM(duration_total_ms), SUM(upstream_connect_total_ms), SUM(upstream_header_total_ms),
+		SUM(upstream_response_total_ms), SUM(bytes_sent), SUM(request_bytes),
+		SUM(h_10), SUM(h_25), SUM(h_50), SUM(h_100), SUM(h_250), SUM(h_500),
+		SUM(h_1000), SUM(h_2500), SUM(h_5000), SUM(h_inf)
+		FROM %s WHERE %s%s
+		GROUP BY method, route_family, upstream
+		ORDER BY method, route_family, upstream`, table, prefix, where)
+
+	rows, err := s.db.read.QueryContext(ctx, statement, args...)
+	if err != nil {
+		return nil, fmt.Errorf("summing HTTP buckets: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	totals := []model.HTTPMetricBucket{}
+
+	for rows.Next() {
+		var total model.HTTPMetricBucket
+
+		counts := &total.Histogram.Counts
+		if err := rows.Scan(&total.Method, &total.RouteFamily, &total.Upstream, &total.RequestCount,
+			&total.ErrorCount, &total.DurationTotalMS, &total.UpstreamConnectTotalMS,
+			&total.UpstreamHeaderTotalMS, &total.UpstreamResponseTotalMS, &total.BytesSent,
+			&total.RequestBytes, &counts[0], &counts[1], &counts[2], &counts[3], &counts[4],
+			&counts[5], &counts[6], &counts[7], &counts[8], &counts[9]); err != nil {
+			return nil, fmt.Errorf("scanning HTTP totals: %w", err)
+		}
+
+		totals = append(totals, total)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterating HTTP totals: %w", err)
+	}
+
+	return totals, nil
 }
 
 // RollupHTTP replaces the requested complete-hour range from minute buckets.

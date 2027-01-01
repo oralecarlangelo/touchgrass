@@ -190,16 +190,38 @@ is neither elapsed page time nor CPU usage. Switch to P95 latency for slow
 responses or Server errors for 5xx counts. Compare with the previous window
 and check the request count before interpreting a change. The chart shows
 six leading groups above zero. The table includes up to 100 groups returned
-by the API, ordered by P95 before truncation. Percentiles use bucket bounds
-and saturate at five seconds.
+by the API, ordered by P95 before truncation. Each group covers every sample
+in the window, however long it is.
+
+Percentiles are the upper bound of a timing bucket (10, 25, 50, 100, 250 or
+500 ms, then 1, 2.5 or 5 s), so read a P95 of 500 ms as "95% took 500 ms or
+less". Anything past the last bound shows as `> 5 s`. In the API the value
+stays 5000 and `p95_above_5s` is true.
+
+Open a row for:
+
+- **Server time** and **First byte**: average upstream response and header
+  time. Requests the proxy answered itself are left out. An average response
+  well above server time usually points to the connection, not the app.
+- **Average size** and the number of requests **over 5 s**.
+- **Served by**: the same route split by upstream. Use it to find one slow
+  instance, or to compare the two sides of a rollout.
+
+**Compared with** uses the period just before by default. To check a release,
+pick an earlier start; the comparison has the same length and must end before
+the selected window starts. Ranges longer than 25 hours read hourly rollups,
+which count whole hours. Shorter ranges read minute buckets, so a comparison
+older than the minute retention (seven days by default) finds no samples.
 
 For additional deployment-specific groups, set TOUCHGRASS_ROUTE_LABELS to a
 comma-separated list of up to 128 reviewed labels such as catalog_search,basket.
 Each must begin with a lowercase letter and use at most 40 lowercase letters,
 digits or underscores. Map only fixed labels at the proxy. Never derive them
-from a user, URL segment, tenant or query. Unknown labels still become other.
-Restart the collector before enabling the matching proxy labels. Old samples
-remain in their original groups.
+from a user, URL segment, tenant or query. Unknown labels still become other,
+including a label that differs only in case. Restart the collector before
+enabling the matching proxy labels: samples read earlier stay in other for
+good. Old samples remain in their original groups and stay readable after
+their label is removed from the list.
 
 ## Browser measurements
 
@@ -209,6 +231,12 @@ with the same service and time permissions as HTTP routes. Use the section
 filter, compare total duration with P95 and sample size, then cross-check the
 HTTP routes panel for the same window. These are independent aggregates.
 They cannot prove causation or reconstruct a particular session.
+
+Open a row to see **Waited on**, the same screen split by the `upstream_addr`
+value of the sample. A producer can set it to a fixed label for the request
+that held the page up. Use letters, digits and `._:-[]` only, at most 64
+characters. Values with a space, comma or semicolon are stored as `multiple`;
+any other character, such as a slash, as `other`.
 
 Producers can emit the existing timing format with a fixed browser_kind
 (PAGE, NAV or LOAD), allowlisted route_family, request_time in seconds,

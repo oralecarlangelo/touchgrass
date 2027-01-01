@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -294,5 +295,102 @@ func TestBrowserBucketsStayOutOfHTTPReads(t *testing.T) {
 	rows, err = store.ListHTTP(ctx, query)
 	if err != nil || len(rows) != 1 || rows[0].Method != "PAGE" {
 		t.Fatalf("browser samples %v: %v", rows, err)
+	}
+}
+
+func TestPerformanceStoreSumHTTPGroupsByMethodRouteAndUpstream(t *testing.T) {
+	t.Parallel()
+
+	db := openTestDB(t)
+	store := NewPerformanceStore(db)
+	ctx := context.Background()
+	blue, green, post, page := testHTTPBucket("blue"), testHTTPBucket("green"), testHTTPBucket("post"), testHTTPBucket("page")
+	green.Upstream = "green"
+	post.Method = "POST"
+	page.Method = "PAGE"
+	later, failed := testHTTPBucket("later"), testHTTPBucket("failed")
+	later.BucketStart = blue.BucketStart.Add(2 * time.Hour)
+	failed.StatusClass, failed.ErrorCount = 5, 2
+
+	for _, bucket := range []model.HTTPMetricBucket{blue, green, post, page, later, failed} {
+		if err := store.UpsertHTTP(ctx, bucket); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Summed dimensions and the ingest key are absent from a total.
+	total := func(bucket model.HTTPMetricBucket) model.HTTPMetricBucket {
+		bucket.BucketStart, bucket.StatusClass = time.Time{}, 0
+		bucket.ServiceID, bucket.Environment, bucket.IngestKey = "", "", ""
+
+		return bucket
+	}
+	blueTotal := total(blue)
+	blueTotal.RequestCount, blueTotal.ErrorCount, blueTotal.DurationTotalMS = 6, 2, 600
+	blueTotal.UpstreamConnectTotalMS, blueTotal.UpstreamHeaderTotalMS, blueTotal.UpstreamResponseTotalMS = 30, 120, 540
+	blueTotal.BytesSent, blueTotal.RequestBytes, blueTotal.Histogram.Counts[3] = 12288, 3072, 6
+
+	hour := blue.BucketStart.Truncate(time.Hour)
+	window := model.PerformanceRange{Start: hour, End: hour.Add(3 * time.Hour), Limit: 1}
+	narrowed, empty, browser := window, window, window
+	narrowed.Method, narrowed.RouteFamily = post.Method, post.RouteFamily
+	empty.RouteFamily = "checkout"
+	browser.BrowserKind = page.Method
+
+	tests := []struct {
+		name  string
+		query model.PerformanceRange
+		want  []model.HTTPMetricBucket
+	}{
+		{name: "every route and upstream", query: window, want: []model.HTTPMetricBucket{blueTotal, total(green), total(post)}},
+		{name: "one method and route", query: narrowed, want: []model.HTTPMetricBucket{total(post)}},
+		{name: "no samples", query: empty, want: []model.HTTPMetricBucket{}},
+		{name: "browser samples", query: browser, want: []model.HTTPMetricBucket{total(page)}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			minute, err := store.SumHTTP(ctx, tt.query)
+			if err != nil || minute == nil || !slices.Equal(minute, tt.want) {
+				t.Errorf("SumHTTP() = %+v, %v, want %+v", minute, err, tt.want)
+			}
+
+			hourly, err := store.SumHTTPHourly(ctx, tt.query)
+			if err != nil || hourly == nil || !slices.Equal(hourly, tt.want) {
+				t.Errorf("SumHTTPHourly() = %+v, %v, want %+v", hourly, err, tt.want)
+			}
+		})
+	}
+}
+
+func TestPerformanceStoreSumHTTPCoversWindowsPastTheRowBudget(t *testing.T) {
+	t.Parallel()
+
+	db := openTestDB(t)
+	ctx := context.Background()
+	start := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+
+	// 10,050 one-minute rows; only the newest 50 belong to the checkout route.
+	if _, err := db.sql.ExecContext(ctx, `WITH RECURSIVE minutes(n) AS (
+			SELECT 0 UNION ALL SELECT n + 1 FROM minutes WHERE n < 10049
+		)
+		INSERT INTO http_metric_buckets
+			(bucket_start, service_id, environment, method, route_family, upstream, status_class, request_count, updated_at)
+		SELECT strftime('%Y-%m-%dT%H:%M:00', '2026-10-01', '+' || n || ' minutes') || '.000000000Z',
+			'orders', 'prod', 'GET', CASE WHEN n < 10000 THEN 'catalog' ELSE 'checkout' END, 'api', 2, 1, ''
+		FROM minutes`); err != nil {
+		t.Fatal(err)
+	}
+
+	totals, err := NewPerformanceStore(db).SumHTTP(ctx, model.PerformanceRange{
+		ServiceID: "orders", Start: start, End: start.Add(10050 * time.Minute),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(totals) != 2 || totals[0].RequestCount != 10000 || totals[1].RouteFamily != "checkout" || totals[1].RequestCount != 50 {
+		t.Fatalf("totals = %+v, want every row including the newest route", totals)
 	}
 }

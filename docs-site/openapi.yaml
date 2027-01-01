@@ -2183,6 +2183,7 @@ paths:
         - $ref: '#/components/parameters/PerformanceServiceId'
         - $ref: '#/components/parameters/PerformanceStart'
         - $ref: '#/components/parameters/PerformanceEnd'
+        - $ref: '#/components/parameters/PerformanceCompareStart'
         - $ref: '#/components/parameters/PerformanceResolution'
       responses:
         '200':
@@ -2221,12 +2222,15 @@ paths:
         - $ref: '#/components/parameters/PerformanceServiceId'
         - $ref: '#/components/parameters/PerformanceStart'
         - $ref: '#/components/parameters/PerformanceEnd'
+        - $ref: '#/components/parameters/PerformanceCompareStart'
         - $ref: '#/components/parameters/PerformanceResolution'
         - name: browser_kind
           in: query
           description: Return browser load estimates only, separate from server HTTP traffic.
           schema: { type: string, enum: [PAGE, NAV, LOAD] }
         - $ref: '#/components/parameters/PerformanceRouteFamily'
+        - $ref: '#/components/parameters/PerformanceMethod'
+        - $ref: '#/components/parameters/PerformanceGroupBy'
         - $ref: '#/components/parameters/PerformanceSort'
         - $ref: '#/components/parameters/PerformanceLimit'
       responses:
@@ -2300,6 +2304,7 @@ paths:
         - $ref: '#/components/parameters/ServicePath'
         - $ref: '#/components/parameters/PerformanceStart'
         - $ref: '#/components/parameters/PerformanceEnd'
+        - $ref: '#/components/parameters/PerformanceCompareStart'
         - $ref: '#/components/parameters/PerformanceResolution'
       responses:
         '200':
@@ -2340,12 +2345,15 @@ paths:
         - $ref: '#/components/parameters/ServicePath'
         - $ref: '#/components/parameters/PerformanceStart'
         - $ref: '#/components/parameters/PerformanceEnd'
+        - $ref: '#/components/parameters/PerformanceCompareStart'
         - $ref: '#/components/parameters/PerformanceResolution'
         - name: browser_kind
           in: query
           description: Return browser load estimates only, separate from server HTTP traffic.
           schema: { type: string, enum: [PAGE, NAV, LOAD] }
         - $ref: '#/components/parameters/PerformanceRouteFamily'
+        - $ref: '#/components/parameters/PerformanceMethod'
+        - $ref: '#/components/parameters/PerformanceGroupBy'
         - $ref: '#/components/parameters/PerformanceSort'
         - $ref: '#/components/parameters/PerformanceLimit'
       responses:
@@ -3145,12 +3153,31 @@ components:
       name: resolution
       in: query
       schema: { type: string, enum: [auto, minute, hour], default: auto }
+    PerformanceCompareStart:
+      name: compare_start
+      in: query
+      description: >-
+        Start of the comparison window returned as previous. It has the same
+        length as the selected window and must end at or before start. Defaults
+        to the period just before start.
+      schema: { type: string, format: date-time }
     PerformanceRouteFamily:
       name: route_family
       in: query
-      schema:
-        type: string
-        enum: [health, auth, public_events, account_orders, checkout, callbacks, admin, organization, static, other]
+      description: A built-in route family or an operator-defined label.
+      schema: { type: string, pattern: '^[a-z][a-z0-9_]{0,39}$' }
+    PerformanceMethod:
+      name: method
+      in: query
+      description: Return one HTTP method. Cannot be combined with browser_kind.
+      schema: { type: string, enum: [GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS, OTHER] }
+    PerformanceGroupBy:
+      name: group_by
+      in: query
+      description: >-
+        Split one route into a row per upstream. Needs route_family and either
+        method or browser_kind.
+      schema: { type: string, enum: [upstream] }
     PerformanceSort:
       name: sort
       in: query
@@ -3433,15 +3460,44 @@ components:
         version: { type: string }
     PerformanceSnapshot:
       type: object
-      required: [request_count, error_count, error_rate, average_ms, p50_ms, p95_ms, p99_ms]
+      description: >-
+        Percentiles are the upper bound of a timing bucket: 10, 25, 50, 100,
+        250, 500, 1000, 2500 or 5000 ms. Past the last bound the value stays at
+        5000 and the matching above_5s field is true.
+      required:
+        - request_count
+        - error_count
+        - error_rate
+        - average_ms
+        - average_upstream_ms
+        - average_header_ms
+        - average_response_bytes
+        - over_5s_count
+        - p50_ms
+        - p95_ms
+        - p99_ms
+        - p50_above_5s
+        - p95_above_5s
+        - p99_above_5s
       properties:
         request_count: { type: integer }
         error_count: { type: integer }
         error_rate: { type: number }
         average_ms: { type: number }
+        average_upstream_ms:
+          type: [number, 'null']
+          description: Average upstream response time over requests that reached an upstream.
+        average_header_ms:
+          type: [number, 'null']
+          description: Average time to the first upstream response header, over the same requests.
+        average_response_bytes: { type: number }
+        over_5s_count: { type: integer, description: Requests slower than five seconds. }
         p50_ms: { type: number }
         p95_ms: { type: number }
         p99_ms: { type: number }
+        p50_above_5s: { type: boolean }
+        p95_above_5s: { type: boolean }
+        p99_above_5s: { type: boolean }
     PerformanceSummary:
       allOf:
         - $ref: '#/components/schemas/PerformanceSnapshot'
@@ -3483,7 +3539,21 @@ components:
       properties:
         routes:
           type: array
-          items: { type: object, additionalProperties: true }
+          items: { $ref: '#/components/schemas/PerformanceRoute' }
+    PerformanceRoute:
+      allOf:
+        - $ref: '#/components/schemas/PerformanceSnapshot'
+        - type: object
+          required: [method, route_family, previous]
+          properties:
+            method: { type: string, description: HTTP method or browser kind. }
+            route_family: { type: string }
+            upstream:
+              type: string
+              description: >-
+                Present only with group_by=upstream. The server that answered,
+                or what the page waited on for browser samples.
+            previous: { $ref: '#/components/schemas/PerformanceSnapshot' }
     NativePerformanceMetrics:
       type: object
       required: [metrics]

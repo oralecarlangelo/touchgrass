@@ -84,13 +84,13 @@ export default function PerformanceSummary({
       />
       <SummaryCard
         label="p50 latency"
-        value={formatPercentile(summary.p50_ms)}
+        value={formatPercentile(summary.p50_ms, summary.p50_above_5s)}
         detail="Typical response"
         icon={Clock3}
       />
       <SummaryCard
         label="p95 / p99"
-        value={`${formatPercentile(summary.p95_ms)} / ${formatPercentile(summary.p99_ms)}`}
+        value={`${formatPercentile(summary.p95_ms, summary.p95_above_5s)} / ${formatPercentile(summary.p99_ms, summary.p99_above_5s)}`}
         detail="Tail response time"
         icon={Gauge}
       />

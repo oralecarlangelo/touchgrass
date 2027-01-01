@@ -360,11 +360,10 @@ func runServe(args []string) error {
 	}
 	performance := service.NewPerformance(service.PerformanceConfig{
 		PrimaryServiceID: cfg.PerformanceServiceID, Sources: cfg.PerformanceSources,
-		RouteLabels: strings.Split(cfg.RouteLabels, ","),
-		Services:    serviceStore,
-		Store:       store.NewPerformanceStore(db),
-		Metrics:     store.NewMetricStore(db),
-		Deploys:     deployStore,
+		Services: serviceStore,
+		Store:    store.NewPerformanceStore(db),
+		Metrics:  store.NewMetricStore(db),
+		Deploys:  deployStore,
 	})
 
 	dockerClient.SetCacheBudget(cfg.BuildCacheBudgetBytes)

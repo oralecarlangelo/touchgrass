@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -238,5 +239,130 @@ func TestPerformanceCollectorStatusMarksMissingStaleAndPartial(t *testing.T) {
 	}
 	if !bySource["postgres"].Stale || !bySource["postgres"].LastSuccessAt.IsZero() {
 		t.Fatalf("missing postgres status = %+v", bySource["postgres"])
+	}
+}
+
+// testRouteLabel is an operator-defined label, not a built-in family.
+const testRouteLabel = "catalog_search"
+
+func seedRoute(t *testing.T, db *store.DB, bucket model.HTTPMetricBucket, latenciesMS ...float64) {
+	t.Helper()
+
+	bucket.ServiceID, bucket.Environment, bucket.StatusClass = testServiceAPI, "prod", 2
+	bucket.IngestKey = bucket.BucketStart.String() + bucket.Method + bucket.RouteFamily + bucket.Upstream
+
+	for _, latency := range latenciesMS {
+		bucket.Histogram.Observe(latency)
+		bucket.RequestCount++
+		bucket.DurationTotalMS += latency
+	}
+
+	if err := store.NewPerformanceStore(db).UpsertHTTP(context.Background(), bucket); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPerformanceRoutesReportServerTimeSizeAndSlowCount(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 10, 16, 12, 0, 0, 0, time.UTC)
+	performance, db := testPerformance(t, now)
+	at := now.Add(-30 * time.Minute)
+	seedRoute(t, db, model.HTTPMetricBucket{
+		BucketStart: at, Method: "GET", RouteFamily: "catalog", Upstream: colorBlue,
+		UpstreamResponseTotalMS: 12000, UpstreamHeaderTotalMS: 8000, BytesSent: 9000,
+	}, 5000, 9000)
+	// Answered by the proxy: counts toward size, not toward server time.
+	seedRoute(t, db, model.HTTPMetricBucket{
+		BucketStart: at, Method: "GET", RouteFamily: "catalog", Upstream: model.UpstreamNone, BytesSent: 3000,
+	}, 10)
+	seedRoute(t, db, model.HTTPMetricBucket{
+		BucketStart: at, Method: "GET", RouteFamily: "static", Upstream: model.UpstreamNone,
+	}, 5000)
+
+	routes, err := performance.Routes(context.Background(), model.PerformanceQuery{ServiceID: testServiceAPI})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	serverMS, headerMS := 6000.0, 4000.0
+
+	want := []PerformanceRoute{
+		{Method: "GET", RouteFamily: "catalog", PerformanceSnapshot: PerformanceSnapshot{
+			RequestCount: 3, AverageMS: 14010.0 / 3, AverageUpstreamMS: &serverMS, AverageHeaderMS: &headerMS,
+			AverageResponseBytes: 4000, Over5SCount: 1, P50MS: 5000, P95MS: 5000, P99MS: 5000,
+			P95Above5S: true, P99Above5S: true,
+		}},
+		{Method: "GET", RouteFamily: "static", PerformanceSnapshot: PerformanceSnapshot{
+			RequestCount: 1, AverageMS: 5000, P50MS: 5000, P95MS: 5000, P99MS: 5000,
+		}},
+	}
+	if !reflect.DeepEqual(routes, want) {
+		t.Fatalf("routes = %+v, want %+v", routes, want)
+	}
+}
+
+func TestPerformanceRoutesSplitOneRouteByUpstream(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 10, 16, 12, 0, 0, 0, time.UTC)
+	performance, db := testPerformance(t, now)
+	at := now.Add(-30 * time.Minute)
+
+	// Stored rows stay readable after an operator retires their label.
+	seedRoute(t, db, model.HTTPMetricBucket{BucketStart: at, Method: "GET", RouteFamily: testRouteLabel, Upstream: colorBlue}, 100)
+	seedRoute(t, db, model.HTTPMetricBucket{BucketStart: at, Method: "GET", RouteFamily: testRouteLabel, Upstream: "green"}, 100, 2000)
+	seedRoute(t, db, model.HTTPMetricBucket{BucketStart: at.Add(-time.Hour), Method: "GET", RouteFamily: testRouteLabel, Upstream: "green"}, 50)
+	seedRoute(t, db, model.HTTPMetricBucket{BucketStart: at, Method: "POST", RouteFamily: testRouteLabel, Upstream: colorBlue}, 100)
+	seedRoute(t, db, model.HTTPMetricBucket{BucketStart: at, Method: "LOAD", RouteFamily: testRouteLabel, Upstream: "search_request"}, 700)
+
+	query := model.PerformanceQuery{
+		ServiceID: testServiceAPI, Method: "GET", RouteFamily: testRouteLabel,
+		GroupBy: model.PerformanceGroupUpstream, Sort: "request_count",
+	}
+
+	rows, err := performance.Routes(context.Background(), query)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(rows) != 2 || rows[0].Upstream != "green" || rows[0].RequestCount != 2 || rows[0].Previous.RequestCount != 1 ||
+		rows[1].Upstream != colorBlue || rows[1].RequestCount != 1 {
+		t.Fatalf("upstream rows = %+v", rows)
+	}
+
+	query.Method, query.BrowserKind = "", "LOAD"
+
+	rows, err = performance.Routes(context.Background(), query)
+	if err != nil || len(rows) != 1 || rows[0].Upstream != "search_request" {
+		t.Fatalf("browser rows = %+v, %v", rows, err)
+	}
+}
+
+func TestPerformanceComparesWithAChosenStart(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 10, 16, 12, 0, 0, 0, time.UTC)
+	performance, db := testPerformance(t, now)
+	seedHTTPBucket(t, db, now.Add(-30*time.Minute), 3, 0, 500, "current")
+	seedHTTPBucket(t, db, now.Add(-90*time.Minute), 5, 0, 250, "preceding")
+	seedHTTPBucket(t, db, now.Add(-330*time.Minute), 7, 0, 100, "chosen")
+	seedHTTPBucket(t, db, now.Add(-300*time.Minute), 9, 0, 100, "after the chosen window")
+
+	query := model.PerformanceQuery{ServiceID: testServiceAPI, CompareStart: now.Add(-6 * time.Hour)}
+
+	summary, err := performance.Summary(context.Background(), query)
+	if err != nil || summary.RequestCount != 3 || summary.Previous.RequestCount != 7 || summary.Previous.P95MS != 100 {
+		t.Fatalf("summary = %+v, %v", summary, err)
+	}
+
+	routes, err := performance.Routes(context.Background(), query)
+	if err != nil || len(routes) != 1 || routes[0].Previous.RequestCount != 7 {
+		t.Fatalf("routes = %+v, %v", routes, err)
+	}
+
+	query.CompareStart = now.Add(-90 * time.Minute)
+	if _, err := performance.Summary(context.Background(), query); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("overlapping comparison error = %v, want ErrInvalidInput", err)
 	}
 }

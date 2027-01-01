@@ -13,7 +13,7 @@ import type { PerformanceTimelineView } from '@/lib/api.ts';
 import { mergeTimelineSeries } from '@/lib/performance.ts';
 
 const chartConfig = {
-  p95_ms: { label: 'p95 latency (ms)', color: 'var(--chart-1)' },
+  p95_ms: { label: 'p95 latency (ms, up to 5,000)', color: 'var(--chart-1)' },
   error_rate: { label: 'Error rate (%)', color: 'var(--chart-2)' },
   cpu_percent: { label: 'CPU (%)', color: 'var(--chart-3)' },
   postgres_connection_pct: { label: 'Postgres connections (%)', color: 'var(--chart-4)' },

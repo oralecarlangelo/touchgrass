@@ -69,8 +69,13 @@ export interface PerformanceFilters {
   serviceId?: string;
   start?: string;
   end?: string;
+  // Start of the comparison window; the default is the period just before.
+  compareStart?: string;
   resolution?: PerformanceResolution;
+  method?: string;
   routeFamily?: string;
+  // Splits one route, named by routeFamily plus method or browserKind.
+  groupBy?: 'upstream';
   browserKind?: 'PAGE' | 'NAV' | 'LOAD';
   sort?: PerformanceRouteSort;
   limit?: number;
@@ -81,9 +86,17 @@ export interface PerformanceSnapshot {
   error_count: number;
   error_rate: number;
   average_ms: number;
+  // Averages over requests that reached an upstream; null when none did.
+  average_upstream_ms: number | null;
+  average_header_ms: number | null;
+  average_response_bytes: number;
+  over_5s_count: number;
   p50_ms: number;
   p95_ms: number;
   p99_ms: number;
+  p50_above_5s: boolean;
+  p95_above_5s: boolean;
+  p99_above_5s: boolean;
 }
 
 export interface PerformanceAnomaly {
@@ -140,6 +153,8 @@ export interface PerformanceTimelineView {
 export interface PerformanceRouteRow extends PerformanceSnapshot {
   method: string;
   route_family: string;
+  // Present only in rows grouped by upstream.
+  upstream?: string;
   previous: PerformanceSnapshot;
 }
 
@@ -380,12 +395,16 @@ function performanceQuery(filters: PerformanceFilters): string {
   const params = new URLSearchParams();
   const start = filters.start === undefined ? null : new Date(filters.start);
   const end = filters.end === undefined ? null : new Date(filters.end);
+  const compareStart = filters.compareStart === undefined ? null : new Date(filters.compareStart);
 
   if (start !== null && !Number.isNaN(start.getTime())) {
     params.set('start', start.toISOString());
   }
   if (end !== null && !Number.isNaN(end.getTime())) {
     params.set('end', end.toISOString());
+  }
+  if (compareStart !== null && !Number.isNaN(compareStart.getTime())) {
+    params.set('compare_start', compareStart.toISOString());
   }
   if (filters.resolution !== undefined && performanceResolutions.has(filters.resolution)) {
     params.set('resolution', filters.resolution);
@@ -397,7 +416,9 @@ function performanceQuery(filters: PerformanceFilters): string {
   ) {
     params.set('route_family', filters.routeFamily.trim());
   }
+  if (filters.method) params.set('method', filters.method);
   if (filters.browserKind) params.set('browser_kind', filters.browserKind);
+  if (filters.groupBy) params.set('group_by', filters.groupBy);
   if (filters.sort !== undefined && performanceSorts.has(filters.sort)) {
     params.set('sort', filters.sort);
   }

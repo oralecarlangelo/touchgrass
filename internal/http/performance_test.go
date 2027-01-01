@@ -83,6 +83,58 @@ func TestPerformanceGlobalAndServiceResponses(t *testing.T) {
 	}
 }
 
+func TestPerformanceRoutesKeepPublishedFieldsAndAddDetail(t *testing.T) {
+	t.Parallel()
+
+	server, db := fullTestServer(t)
+	histogram := model.HTTPHistogram{}
+	histogram.Observe(9000)
+
+	if err := store.NewPerformanceStore(db).UpsertHTTP(context.Background(), model.HTTPMetricBucket{
+		BucketStart: time.Now().UTC().Add(-time.Minute), ServiceID: testServiceAPI, Environment: "prod",
+		Method: "GET", RouteFamily: "catalog_search", Upstream: "blue", StatusClass: 2,
+		Histogram: histogram, RequestCount: 1, DurationTotalMS: 9000, UpstreamResponseTotalMS: 8000,
+		UpstreamHeaderTotalMS: 7000, BytesSent: 2048, IngestKey: "detail",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	cookie := authCookie(t, server)
+	plain := "/api/performance/routes"
+	split := plain + "?group_by=upstream&method=GET&route_family=catalog_search"
+
+	for target, upstream := range map[string]any{plain: nil, split: "blue"} {
+		status, body := performanceRequest(t, server, cookie, target)
+		if status != nethttp.StatusOK {
+			t.Fatalf("GET %s status = %d (body: %s)", target, status, body)
+		}
+
+		var response struct {
+			Routes []map[string]any `json:"routes"`
+		}
+		if err := json.Unmarshal(body, &response); err != nil {
+			t.Fatal(err)
+		}
+
+		if len(response.Routes) != 1 {
+			t.Fatalf("GET %s routes = %s", target, body)
+		}
+
+		want := map[string]any{
+			"method": "GET", "route_family": "catalog_search", "upstream": upstream,
+			"request_count": 1.0, "error_count": 0.0, "error_rate": 0.0, "average_ms": 9000.0,
+			"p50_ms": 5000.0, "p95_ms": 5000.0, "p99_ms": 5000.0, "p95_above_5s": true,
+			"average_upstream_ms": 8000.0, "average_header_ms": 7000.0,
+			"average_response_bytes": 2048.0, "over_5s_count": 1.0,
+		}
+		for field, value := range want {
+			if response.Routes[0][field] != value {
+				t.Errorf("GET %s %s = %v, want %v", target, field, response.Routes[0][field], value)
+			}
+		}
+	}
+}
+
 func TestPerformanceHandlerValidationAndUnknownService(t *testing.T) {
 	t.Parallel()
 
@@ -98,6 +150,16 @@ func TestPerformanceHandlerValidationAndUnknownService(t *testing.T) {
 		{"/api/performance/routes?sort=raw_sql", nethttp.StatusBadRequest},
 		{"/api/performance/routes?route_family=%2Faccount%2Forders%3Femail%3Dsecret", nethttp.StatusBadRequest},
 		{"/api/performance/summary?resolution=second", nethttp.StatusBadRequest},
+		{"/api/performance/summary?compare_start=yesterday", nethttp.StatusBadRequest},
+		{"/api/performance/summary?start=2026-10-16T11:00:00Z&end=2026-10-16T12:00:00Z&compare_start=2026-10-16T10:30:00Z", nethttp.StatusBadRequest},
+		{"/api/performance/summary?start=2026-10-16T11:00:00Z&end=2026-10-16T12:00:00Z&compare_start=2026-10-16T10:00:00Z", nethttp.StatusOK},
+		{"/api/performance/routes?method=get", nethttp.StatusBadRequest},
+		{"/api/performance/routes?method=GET&browser_kind=PAGE", nethttp.StatusBadRequest},
+		{"/api/performance/routes?group_by=client", nethttp.StatusBadRequest},
+		{"/api/performance/routes?group_by=upstream", nethttp.StatusBadRequest},
+		{"/api/performance/routes?group_by=upstream&route_family=checkout", nethttp.StatusBadRequest},
+		{"/api/performance/routes?group_by=upstream&route_family=checkout&method=GET", nethttp.StatusOK},
+		{"/api/performance/routes?group_by=upstream&route_family=checkout&browser_kind=LOAD", nethttp.StatusOK},
 		{"/api/services/nope/performance/summary", nethttp.StatusNotFound},
 	}
 	for _, test := range tests {

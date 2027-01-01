@@ -30,7 +30,9 @@ export default function BrowserLoads({ filters, scope, enabled, refresh, onUnaut
       </div>
       <PanelError name="page loads" error={panel.error} retry={panel.retry} />
       {panel.loading && <p role="status">Loading browser samples…</p>}
-      {panel.data !== null && <RouteTable browser routes={panel.data} />}
+      {panel.data !== null && (
+        <RouteTable browser routes={panel.data} filters={filters} onUnauthorized={onUnauthorized} />
+      )}
     </DetailsPanel>
   );
 }

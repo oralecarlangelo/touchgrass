@@ -2,6 +2,7 @@ package http
 
 import (
 	"encoding/json"
+	nethttp "net/http"
 	"os"
 	"strings"
 	"testing"
@@ -167,7 +168,7 @@ func seedDiagnosticEvidence(t *testing.T, db *store.DB, at time.Time) {
 	must(err)
 
 	httpRow := model.HTTPMetricBucket{
-		BucketStart: at, ServiceID: sampleID, Environment: diagnosticEnv, Method: "GET", RouteFamily: "other",
+		BucketStart: at, ServiceID: sampleID, Environment: diagnosticEnv, Method: nethttp.MethodGet, RouteFamily: "other",
 		StatusClass: 2, Upstream: diagnosticSecret, Histogram: model.HTTPHistogram{Counts: [10]int64{0, 2}},
 		RequestCount: 2, IngestKey: "current",
 	}
@@ -189,7 +190,7 @@ func seedDiagnosticEvidence(t *testing.T, db *store.DB, at time.Time) {
 		BucketStart: at, ServiceID: sampleID, Environment: diagnosticEnv, Metric: "evicted_keys",
 	}))
 	must(perf.UpsertLogVolume(ctx, model.LogVolumeBucket{
-		BucketStart: at, ServiceID: sampleID, Environment: diagnosticEnv, Severity: "error", LineCount: 42, IngestKey: "sample",
+		BucketStart: at, ServiceID: sampleID, Environment: diagnosticEnv, Severity: model.LogLevelError, LineCount: 42, IngestKey: "sample",
 	}))
 
 	_, err = store.NewLogStore(db).InsertBatch(ctx, []model.LogLine{

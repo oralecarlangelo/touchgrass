@@ -57,7 +57,7 @@ func TestStorageImagePreview(t *testing.T) {
 			{ID: "child", ParentID: "parent", RepoTags: []string{"<none>:<none>"}, Size: 100, SharedSize: 30},
 			{ID: "missing", Size: 10, SharedSize: -1},
 		},
-		Containers: []*container.Summary{{ID: "old", ImageID: "stopped", State: "exited"}},
+		Containers: []*container.Summary{{ID: "old", ImageID: "stopped", State: container.StateExited}},
 	})
 	if got.Cleanup == nil || got.Cleanup.ProtectedImages != 7 || got.Cleanup.DanglingImages != 2 ||
 		got.Cleanup.DanglingBytes != 70 || got.Cleanup.UnknownSizes != 1 {

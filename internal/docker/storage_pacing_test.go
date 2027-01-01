@@ -42,7 +42,7 @@ func (s *sizeEngine) ContainerList(_ context.Context, opts container.ListOptions
 			continue
 		}
 
-		rows = append(rows, container.Summary{ID: id, State: "exited", SizeRw: 13})
+		rows = append(rows, container.Summary{ID: id, State: container.StateExited, SizeRw: 13})
 	}
 
 	return rows, nil
@@ -75,7 +75,7 @@ func TestStorageSchedule(t *testing.T) {
 		}
 
 		for i, item := range usage.Containers {
-			if item.ID != engine.rows[i].ID || item.SizeRw != 13 || item.State != "exited" {
+			if item.ID != engine.rows[i].ID || item.SizeRw != 13 || item.State != container.StateExited {
 				t.Fatal("incorrect storage entry", i)
 			}
 		}

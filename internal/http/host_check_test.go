@@ -55,7 +55,10 @@ func TestHostCheckSummary(t *testing.T) {
 func TestHostCheckValidation(t *testing.T) {
 	t.Parallel()
 
-	const unavailableState = "unavailable"
+	const (
+		unavailableState = "unavailable"
+		errorState       = "error"
+	)
 
 	now := time.Now().UTC()
 
@@ -78,7 +81,7 @@ func TestHostCheckValidation(t *testing.T) {
 		want          string
 	}{
 		{state: "review", counts: `{"retry_limit":1}`, age: 35 * time.Minute, want: "stale"},
-		{state: "error", counts: `{"retry_limit":1}`, want: "error"},
+		{state: errorState, counts: `{"retry_limit":1}`, want: errorState},
 		{state: "ok", counts: `{"email@domain":1}`, want: unavailableState},
 		{state: "ok", counts: `{"retry_limit":-1}`, want: unavailableState},
 		{state: "ok", counts: `{"retry_limit":null}`, want: unavailableState},

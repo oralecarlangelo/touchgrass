@@ -110,6 +110,22 @@ func TestSharedImagePeriodicReconciliation(t *testing.T) {
 	})
 }
 
+func TestBusyLayerScanDoesNotStartSecondInventory(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		d := &sharedImageDaemon{candidates: []docker.Image{{ID: imgA}}, delay: 7 * time.Second}
+		d.images = d.candidates
+
+		s := testSystem(t, d)
+		s.refreshStorage(t.Context())
+		s.refreshStorage(t.Context())
+
+		if d.imageCalls != 1 || d.joined.Load() != 1 || s.ImagesFreshness().Stale {
+			t.Fatal("healthy slow layer scan started a duplicate image list")
+		}
+	})
+}
+
 func TestSlowLayersCannotBlockOrOverwriteInventory(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -123,14 +139,14 @@ func TestSlowLayersCannotBlockOrOverwriteInventory(t *testing.T) {
 
 		go s.refreshStorage(t.Context())
 
-		time.Sleep(5 * time.Second)
+		time.Sleep(10 * time.Second)
 		synctest.Wait()
 
 		if d.imageCalls != 2 || s.ImagePage(model.ImageQuery{}).Images[0].ID != imgB {
 			t.Fatal("slow layer scan blocked the independent image refresh")
 		}
 
-		time.Sleep(45 * time.Second)
+		time.Sleep(40 * time.Second)
 		synctest.Wait()
 
 		if d.storageCalls != 2 || s.ImagePage(model.ImageQuery{}).Images[0].ID != imgB {

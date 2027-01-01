@@ -100,7 +100,7 @@ type diskUsageAPI interface {
 // deadline, so a slow part cannot discard the parts that succeeded. Missing
 // names the parts not collected; the error is a *StorageCollectionError.
 func (c *Client) StorageUsage(ctx context.Context) (model.StorageUsage, error) {
-	return collectStorageParts(ctx, c.storageGuard, c.cli, StoragePartTimeout)
+	return collectStorageParts(ctx, c.storageGuard, pacedStorage{storageEngine: c.cli}, StoragePartTimeout)
 }
 
 func collectStorageParts(ctx context.Context, guard *requestGuard, api diskUsageAPI, timeout time.Duration) (model.StorageUsage, error) {

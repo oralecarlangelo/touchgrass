@@ -1,6 +1,7 @@
 package store
 
 import (
+	"reflect"
 	"testing"
 	"time"
 
@@ -166,5 +167,40 @@ func TestResourceAnonymousGrowth(t *testing.T) {
 	history, err := db.Resources(ctx, "a", start)
 	if err != nil || len(history) != 2 || history[1].AnonGrowth != nil {
 		t.Fatalf("historical growth: %v %v", history, err)
+	}
+}
+
+func TestResourceAlertHistory(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := t.Context()
+	now := time.Date(2026, 12, 1, 12, 0, 53, 0, time.UTC)
+	end := model.ResourceSample{ID: "queue", Generation: "current", ServiceID: "workers", At: now}
+	first := end
+	first.At = now.Add(-64 * time.Minute)
+	cpu, writes, anon := 5.5, 11.5, uint64(123)
+	first.CPU, first.Anon, first.WriteBPS = &cpu, &anon, &writes
+	previous, next, otherService, otherGeneration := end, end, end, end
+	previous.At = now.Add(-65 * time.Minute)
+	next.At = now.Add(time.Minute)
+	otherService.ServiceID = "service-b"
+	otherGeneration.Generation = "old"
+
+	if err := db.SaveResources(ctx, []model.ResourceSample{
+		previous, first, end, next, otherService, otherGeneration,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := db.ResourceAlertHistory(ctx, end)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	first.At = first.At.Truncate(time.Minute)
+	end.At = end.At.Truncate(time.Minute)
+
+	if !reflect.DeepEqual(got, []model.ResourceSample{first, end}) {
+		t.Fatalf("expected only two boundary observations with original counters, got %+v", got)
 	}
 }

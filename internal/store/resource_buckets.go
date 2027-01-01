@@ -151,3 +151,50 @@ func scanResource(row scanner) (model.ResourceSample, error) {
 
 	return s, nil
 }
+
+// ResourceAlertMinutes covers the five current minutes and prior hour.
+const ResourceAlertMinutes = 65
+
+// ResourceAlertHistory returns only the counters used for alert decisions.
+// Matching the full target key and minute span lets SQLite seek directly
+// into one generation's 65-minute window without sorting its full history.
+func (db *DB) ResourceAlertHistory(ctx context.Context, sample model.ResourceSample) ([]model.ResourceSample, error) {
+	const query = `SELECT minute,cpu/ncpu,CAST(anon/nanon AS INTEGER),writes/nwrites
+ FROM resource_buckets
+ WHERE owner=(SELECT key FROM resource_targets WHERE target=? AND generation=? AND service=?)
+ AND span=1 AND minute BETWEEN ? AND ? ORDER BY minute`
+
+	end := sample.At.Unix() / 60
+
+	rows, err := db.read.QueryContext(ctx, query,
+		sample.ID, sample.Generation, sample.ServiceID, end-ResourceAlertMinutes+1, end,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("querying alert history: %w", err)
+	}
+
+	defer func() { _ = rows.Close() }()
+
+	history := make([]model.ResourceSample, 0, ResourceAlertMinutes)
+
+	for rows.Next() {
+		var minute int64
+
+		history = append(history, model.ResourceSample{
+			ID: sample.ID, Generation: sample.Generation, ServiceID: sample.ServiceID,
+		})
+
+		row := &history[len(history)-1]
+		if err := rows.Scan(&minute, &row.CPU, &row.Anon, &row.WriteBPS); err != nil {
+			return nil, fmt.Errorf("scanning alert history: %w", err)
+		}
+
+		row.At = time.Unix(minute*60, 0).UTC()
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterating alert history: %w", err)
+	}
+
+	return history, nil
+}

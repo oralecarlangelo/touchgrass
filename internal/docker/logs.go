@@ -61,6 +61,12 @@ func parseLogStream(stream io.Reader) ([]LogLine, error) {
 		return nil, fmt.Errorf("reading log stream: %w", err)
 	}
 
+	// Idle containers have no frames to demultiplex. Avoid allocating
+	// stdcopy's frame buffer on every empty poll.
+	if len(raw) == 0 {
+		return []LogLine{}, nil
+	}
+
 	var stdout, stderr bytes.Buffer
 
 	if _, err := stdcopy.StdCopy(&stdout, &stderr, bytes.NewReader(raw)); err != nil {

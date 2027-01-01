@@ -86,3 +86,14 @@ func TestParseLogStreamSkipsBlanks(t *testing.T) {
 		t.Errorf("parseLogStream() = %+v, want the one line", lines)
 	}
 }
+
+func BenchmarkParseIdleLogStream(b *testing.B) {
+	b.ReportAllocs()
+
+	for b.Loop() {
+		lines, err := parseLogStream(strings.NewReader(""))
+		if err != nil || len(lines) != 0 || lines == nil {
+			b.Fatalf("idle logs = %v, %v", lines, err)
+		}
+	}
+}

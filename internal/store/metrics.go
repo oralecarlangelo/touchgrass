@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/oralecarlangelo/touchgrass/internal/model"
@@ -77,12 +79,15 @@ func (s *MetricStore) ListByService(
 	args := []any{serviceID}
 
 	if !since.IsZero() {
-		query += " AND sampled_at >= ?"
+		// Retain the indexed seek. RFC3339Nano omits trailing zeros, so
+		// compare without Z to keep .18Z after .1Z and the whole second.
+		bound := strings.TrimSuffix(formatTime(since), "Z")
+		query += " AND sampled_at >= ? AND rtrim(sampled_at, 'Z') >= ?"
 
-		args = append(args, formatTime(since))
+		args = append(args, bound, bound)
 	}
 
-	query += " ORDER BY sampled_at ASC, id ASC LIMIT ?"
+	query += " ORDER BY sampled_at DESC, id DESC LIMIT ?"
 
 	args = append(args, limit)
 
@@ -94,7 +99,16 @@ func (s *MetricStore) ListByService(
 		_ = rows.Close()
 	}()
 
-	return collectMetrics(rows)
+	// Seek backwards on idx_metrics_service_sampled so the limit keeps
+	// the newest samples. Charts receive them in chronological order.
+	samples, err := collectMetrics(rows)
+	if err != nil {
+		return nil, err
+	}
+
+	slices.Reverse(samples)
+
+	return samples, nil
 }
 
 // ListRange returns bounded samples for timeline correlation. An empty service

@@ -67,7 +67,13 @@ func TestImageRefreshCoalescesOnlyConcurrentLists(t *testing.T) {
 func TestImageRefreshRejectsPreEditResult(t *testing.T) {
 	t.Parallel()
 
-	for _, action := range []string{"prune", "rename", "delete"} {
+	const (
+		pruned  = "pruned images"
+		renamed = "renamed image"
+		removed = "confirmed removal"
+	)
+
+	for _, action := range []string{pruned, renamed, removed} {
 		t.Run(action, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
@@ -79,17 +85,17 @@ func TestImageRefreshRejectsPreEditResult(t *testing.T) {
 				synctest.Wait()
 
 				switch action {
-				case "prune":
+				case pruned:
 					if _, err := system.PruneImages(t.Context()); err != nil {
 						t.Fatal(err)
 					}
-				case "delete":
+				case removed:
 					system.forgetImage(imgA)
-				case "rename":
+				case renamed:
 					system.afterImageChange(t.Context())
 				}
 
-				if action != "rename" {
+				if action != renamed {
 					// A scheduled list wins the select before the urgent signal.
 					system.refreshImages(t.Context())
 				}

@@ -92,7 +92,22 @@ export function mergeTimelineSeries(
   return { points: validPoints, markers };
 }
 
-export function formatPercentile(value: number | null | undefined): string {
+// The start of the comparison window, or undefined when the chosen local time
+// is empty, invalid, or too recent to fit a full window before start.
+export function comparisonStart(chosen: string, start: Date, end: Date): string | undefined {
+  const from = new Date(chosen);
+  const length = end.getTime() - start.getTime();
+
+  return from.getTime() + length <= start.getTime() ? from.toISOString() : undefined;
+}
+
+// Timing buckets end at 5 seconds. aboveLimit marks a percentile past that
+// bound, where value is only the limit itself.
+export function formatPercentile(value: number | null | undefined, aboveLimit = false): string {
+  if (aboveLimit) {
+    return '> 5 s';
+  }
+
   if (value === null || value === undefined || !Number.isFinite(value) || value < 0) {
     return '—';
   }

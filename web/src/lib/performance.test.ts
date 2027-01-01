@@ -7,6 +7,7 @@ import {
   collectorLastSuccessAt,
   collectorSetupSnippet,
   collectorState,
+  comparisonStart,
   formatPercentile,
   mergeTimelineSeries,
 } from './performance.ts';
@@ -139,6 +140,26 @@ describe('formatPercentile', () => {
     expect(formatPercentile(1250)).toBe('1.25 s');
     expect(formatPercentile(null)).toBe('—');
     expect(formatPercentile(Number.NaN)).toBe('—');
+  });
+
+  it('separates the last timing bound from values past it', () => {
+    expect(formatPercentile(5000)).toBe('5 s');
+    expect(formatPercentile(5000, true)).toBe('> 5 s');
+  });
+});
+
+describe('comparisonStart', () => {
+  const start = new Date('2026-10-16T12:00:00Z');
+  const end = new Date('2026-10-16T18:00:00Z');
+
+  it.each([
+    ['a full window before the range', '2026-10-15T12:00:00Z', '2026-10-15T12:00:00.000Z'],
+    ['a window ending where the range starts', '2026-10-16T06:00:00Z', '2026-10-16T06:00:00.000Z'],
+    ['an overlapping window', '2026-10-16T06:01:00Z', undefined],
+    ['no choice', '', undefined],
+    ['an unreadable time', 'yesterday', undefined],
+  ])('handles %s', (_name, chosen, want) => {
+    expect(comparisonStart(chosen, start, end)).toBe(want);
   });
 });
 
@@ -314,6 +335,14 @@ describe('service performance view model', () => {
         `/api/services/ticketnation%20api/performance/${resource}?limit=50`,
       );
     }
+  });
+
+  it('sends the comparison start and one-route breakdown', () => {
+    expect(performanceApiPath('routes', {
+      compareStart: '2026-10-15T01:00:00Z', method: 'GET', routeFamily: 'catalog', groupBy: 'upstream',
+    })).toBe(
+      '/api/performance/routes?compare_start=2026-10-15T01%3A00%3A00.000Z&route_family=catalog&method=GET&group_by=upstream',
+    );
   });
 
   it('retains service and time range in drill-down links', () => {

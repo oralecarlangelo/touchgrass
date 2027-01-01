@@ -6,7 +6,7 @@ import ImagesScreen from './ImagesScreen.tsx';
 import { defaultImageQuery, imageQueryHash, nextImageQuery, parseImageQuery } from './images/image-query.ts';
 import { checkTagName, shortTag, splitImageName } from './images/image-name.ts';
 import type { ImageView } from '@/lib/api.ts';
-import { formatBytes } from '@/lib/format.ts';
+import { formatBinaryBytes } from '@/lib/format.ts';
 
 const commit = '7df2979249401868298fc40d5dd6205ba55088e2';
 
@@ -34,7 +34,7 @@ function listBody(images: ImageView[], total = 121) {
     total,
     page: 1,
     per_page: 25,
-    summary: { count: 121, size_bytes: 9e10, in_use_count: 10, unused_count: 100, dangling_count: 11, dangling_bytes: 1e9 },
+    summary: { count: 121, size_bytes: 9e10, in_use_count: 10, unused_count: 111, dangling_count: 11, dangling_bytes: 1e9 },
   };
 }
 
@@ -118,6 +118,7 @@ describe('ImagesScreen', () => {
     const params = listCalls()[0].url.searchParams;
     expect(Object.fromEntries(params)).toEqual({ page: '2', per_page: '50', q: 'api', sort: 'size', order: 'asc', status: 'unused' });
     expect(screen.getByText('Showing 51–100 of 121')).toBeTruthy();
+    expect(screen.getByText('incl. leftovers').closest('dd')?.textContent).toContain('111');
     expect((screen.getByLabelText('Search images by name') as HTMLInputElement).value).toBe('api');
   });
 
@@ -161,6 +162,37 @@ describe('ImagesScreen', () => {
     expect(screen.queryByRole('button', { name: /Actions for/ })).toBeNull();
   });
 
+  it('opens a read-only preview before cleanup and restores button focus on cancel', async () => {
+    render(<ImagesScreen onUnauthorized={vi.fn()} isAdmin />);
+    const trigger = await screen.findByRole('button', { name: /Clear leftovers/ });
+    fireEvent.click(trigger);
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.textContent).toContain('11 images');
+    expect(dialog.textContent).toContain("can't be undone");
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    expect(calls.every(call => call.method === 'GET')).toBe(true);
+  });
+
+  it('explains the protected image conflict and keeps the dialog open', async () => {
+    handler = url => url.pathname === '/api/docker/images/prune'
+      ? { status: 409, body: { error: 'A protected image prevents cleanup.' } } : undefined;
+    render(<ImagesScreen onUnauthorized={vi.fn()} isAdmin />);
+    fireEvent.click(await screen.findByRole('button', { name: /Clear leftovers/ }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Clear leftovers' }));
+    await within(dialog).findByText('A protected image prevents cleanup.');
+    expect(calls.filter(call => call.method === 'POST')).toHaveLength(1);
+  });
+
+  it('disables pruning for stale image counts', async () => {
+    const data = listBody([]);
+    data.freshness.stale = true;
+    handler = url => url.pathname === '/api/docker/images' ? { status: 200, body: data } : undefined;
+    render(<ImagesScreen onUnauthorized={vi.fn()} isAdmin />);
+    expect((await screen.findByRole('button', { name: /Clear leftovers/ })).hasAttribute('disabled')).toBe(true);
+  });
+
   it('marks an image in use and will not delete it', async () => {
     render(<ImagesScreen onUnauthorized={() => undefined} isAdmin />);
     await screen.findByText('ghcr.io/owner/web');
@@ -180,7 +212,7 @@ describe('ImagesScreen', () => {
     fireEvent.click(within(openMenu('ghcr.io/owner/api:v3')).getByRole('menuitem', { name: /Delete image/ }));
     const dialog = await screen.findByRole('dialog');
     expect(dialog.textContent).toContain('ghcr.io/owner/api:v3');
-    expect(dialog.textContent).toContain(formatBytes(500_000_000));
+    expect(dialog.textContent).toContain(formatBinaryBytes(500_000_000));
     expect(dialog.textContent).toContain("can't be undone");
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete image' }));
     await within(dialog).findByText('A container started using this image.');

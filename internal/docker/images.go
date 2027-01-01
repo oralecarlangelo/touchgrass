@@ -2,6 +2,7 @@ package docker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -112,14 +113,55 @@ func splitImageNames(repoTags, repoDigests []string) ([]string, []string) {
 	return slices.Compact(tags), slices.Compact(digests)
 }
 
+const keepImageLabel = "touchgrass.keep"
+
+// ErrPruneProtected means the daemon's dangling prune may include an
+// untagged image that must be retained.
+var ErrPruneProtected = errors.New("untagged image has a protected reference")
+
+type pruneAPI interface {
+	ImageList(context.Context, image.ListOptions) ([]image.Summary, error)
+	ImagesPrune(context.Context, filters.Args) (image.PruneReport, error)
+}
+
 // PruneImages removes dangling images only, never tagged ones.
 func (c *Client) PruneImages(ctx context.Context) (PruneReport, error) {
-	report, err := guardedCall(ctx, c.guard, defaultDockerPruneTimeout,
+	return pruneDangling(ctx, c.guard, c.cli)
+}
+
+func pruneDangling(ctx context.Context, guard *requestGuard, api pruneAPI) (PruneReport, error) {
+	blocked := false
+
+	report, err := guardedCall(ctx, guard, defaultDockerPruneTimeout,
 		func(callCtx context.Context) (image.PruneReport, error) {
-			return c.cli.ImagesPrune(callCtx, filters.NewArgs(filters.Arg("dangling", "true")))
+			// Classic Docker may prune digest-only references and ancestor
+			// images. Recheck all references here rather than relying on the
+			// sampled inventory. Policy denials must not trip daemon backoff.
+			images, err := api.ImageList(callCtx, image.ListOptions{All: true})
+			if err != nil {
+				return image.PruneReport{}, fmt.Errorf("checking image references: %w", err)
+			}
+
+			for _, img := range images {
+				tags, digests := splitImageNames(img.RepoTags, img.RepoDigests)
+				if len(tags) == 0 && (len(digests) > 0 || img.Labels[keepImageLabel] == "true") {
+					blocked = true
+
+					return image.PruneReport{}, nil
+				}
+			}
+
+			return api.ImagesPrune(callCtx, filters.NewArgs(
+				filters.Arg("dangling", "true"),
+				filters.Arg("label!", keepImageLabel+"=true"),
+			))
 		})
 	if err != nil {
 		return PruneReport{}, fmt.Errorf("pruning dangling images: %w", err)
+	}
+
+	if blocked {
+		return PruneReport{}, ErrPruneProtected
 	}
 
 	reclaimed := min(report.SpaceReclaimed, math.MaxInt64)

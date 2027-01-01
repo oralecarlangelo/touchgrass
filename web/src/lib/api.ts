@@ -69,8 +69,13 @@ export interface PerformanceFilters {
   serviceId?: string;
   start?: string;
   end?: string;
+  // Start of the comparison window; the default is the period just before.
+  compareStart?: string;
   resolution?: PerformanceResolution;
+  method?: string;
   routeFamily?: string;
+  // Splits one route, named by routeFamily plus method or browserKind.
+  groupBy?: 'upstream';
   browserKind?: 'PAGE' | 'NAV' | 'LOAD';
   sort?: PerformanceRouteSort;
   limit?: number;
@@ -81,9 +86,17 @@ export interface PerformanceSnapshot {
   error_count: number;
   error_rate: number;
   average_ms: number;
+  // Averages over requests that reached an upstream; null when none did.
+  average_upstream_ms: number | null;
+  average_header_ms: number | null;
+  average_response_bytes: number;
+  over_5s_count: number;
   p50_ms: number;
   p95_ms: number;
   p99_ms: number;
+  p50_above_5s: boolean;
+  p95_above_5s: boolean;
+  p99_above_5s: boolean;
 }
 
 export interface PerformanceAnomaly {
@@ -140,6 +153,8 @@ export interface PerformanceTimelineView {
 export interface PerformanceRouteRow extends PerformanceSnapshot {
   method: string;
   route_family: string;
+  // Present only in rows grouped by upstream.
+  upstream?: string;
   previous: PerformanceSnapshot;
 }
 
@@ -380,12 +395,16 @@ function performanceQuery(filters: PerformanceFilters): string {
   const params = new URLSearchParams();
   const start = filters.start === undefined ? null : new Date(filters.start);
   const end = filters.end === undefined ? null : new Date(filters.end);
+  const compareStart = filters.compareStart === undefined ? null : new Date(filters.compareStart);
 
   if (start !== null && !Number.isNaN(start.getTime())) {
     params.set('start', start.toISOString());
   }
   if (end !== null && !Number.isNaN(end.getTime())) {
     params.set('end', end.toISOString());
+  }
+  if (compareStart !== null && !Number.isNaN(compareStart.getTime())) {
+    params.set('compare_start', compareStart.toISOString());
   }
   if (filters.resolution !== undefined && performanceResolutions.has(filters.resolution)) {
     params.set('resolution', filters.resolution);
@@ -397,7 +416,9 @@ function performanceQuery(filters: PerformanceFilters): string {
   ) {
     params.set('route_family', filters.routeFamily.trim());
   }
+  if (filters.method) params.set('method', filters.method);
   if (filters.browserKind) params.set('browser_kind', filters.browserKind);
+  if (filters.groupBy) params.set('group_by', filters.groupBy);
   if (filters.sort !== undefined && performanceSorts.has(filters.sort)) {
     params.set('sort', filters.sort);
   }
@@ -550,10 +571,13 @@ export async function deleteService(serviceId: string): Promise<void> {
   await request<undefined>(`/api/services/${encodeURIComponent(serviceId)}`, { method: 'DELETE' });
 }
 
-export async function fetchMetrics(serviceId: string, signal?: AbortSignal): Promise<Metric[]> {
+export const METRIC_LIMIT = 10_000;
+
+export async function fetchMetrics(serviceId: string, since: string, signal?: AbortSignal): Promise<Metric[]> {
+  const query = new URLSearchParams({ since, limit: String(METRIC_LIMIT) });
   const body = await request<MetricsResponse>(
-    `/api/services/${encodeURIComponent(serviceId)}/metrics?limit=100`,
-    { signal },
+    `/api/services/${encodeURIComponent(serviceId)}/metrics?${query}`,
+    { signal, cache: 'no-store' },
   );
 
   return body.metrics ?? [];
@@ -697,7 +721,18 @@ export type SecurityConfidence = 'low' | 'medium' | 'high';
 export type SecurityCategory = 'posture' | 'process' | 'drift' | 'traffic';
 export type SecurityFindingStatus = 'open' | 'acknowledged' | 'resolved' | 'suppressed';
 
+export interface HostCheck {
+  label?: string;
+  checked_at?: string;
+  state: 'ok' | 'review' | 'error' | 'stale' | 'unavailable';
+  counts?: Record<string, number>;
+}
+
 export interface SecuritySummary {
+  host_check?: HostCheck;
+  inventory_at?: string;
+  inventory_complete?: boolean;
+  running_priority?: number;
   collector_suppressed?: number;
   collector_high?: number;
   collector_critical?: number;
@@ -712,6 +747,7 @@ export interface SecuritySummary {
 }
 
 export interface SecurityFinding {
+  inventory_match?: 'running' | 'unmatched' | 'unknown' | 'external';
   id: number;
   fingerprint: string;
   episode: number;
@@ -736,6 +772,7 @@ export interface SecurityFinding {
 }
 
 export interface SecurityFindingFilters {
+  inventory?: SecurityFinding['inventory_match'] | 'priority';
   status?: SecurityFindingStatus;
   severity?: SecuritySeverity;
   containerId?: string;
@@ -777,6 +814,7 @@ export async function fetchSecurityFindings(filters: SecurityFindingFilters = {}
   if (filters.severity !== undefined) params.set('severity', filters.severity);
   if (filters.containerId !== undefined && filters.containerId !== '') params.set('container_id', filters.containerId);
   if (filters.source !== undefined) params.set('source', filters.source);
+  if (filters.inventory) params.set('inventory', filters.inventory);
   if (filters.q) params.set('q', filters.q);
   if (filters.sort !== undefined) params.set('sort', filters.sort);
   if (filters.limit !== undefined) params.set('limit', String(filters.limit));
@@ -2081,10 +2119,66 @@ export async function rollbackEnvRevision(
   );
 }
 
+export interface StorageCapacity {
+  status: 'ok' | 'warning' | 'blocked' | 'unknown';
+  stale: boolean;
+  sampled_at: string | null;
+  total_bytes: number | null;
+  free_bytes: number | null;
+  floor_bytes: number | null;
+  warning_bytes: number | null;
+  growth_bytes_per_day: number | null;
+  hours_to_floor: number | null;
+  history: { sampled_at: string; free_bytes: number }[];
+}
+
+export interface BackupStorage {
+  available: boolean;
+  raw_count: number;
+  raw_bytes: number;
+  archive_count: number;
+  archive_bytes: number;
+  keep_raw: number;
+  compression_enabled: boolean;
+  latest_at?: string;
+  over_retention: number;
+}
+
+export interface StorageApplication {
+  name: string;
+  containers: number;
+  volumes: number;
+  writable_bytes: number;
+  volume_bytes: number;
+  unknown_sizes: number;
+}
+
+export interface StorageCleanup {
+  protected_images: number;
+  dangling_images: number;
+  dangling_bytes: number;
+  cache_bytes: number;
+  cache_budget_bytes: number;
+  cache_review_bytes: number;
+  cache_review_count: number;
+  unknown_sizes: number;
+}
+
+export interface StorageAdmission {
+  status: 'ready' | 'busy' | 'blocked' | 'unknown';
+  reason: 'disk' | 'memory' | 'cpu' | 'active' | 'unknown' | '';
+  enforced: boolean;
+}
+
 export interface StorageUsage {
+ applications?: StorageApplication[];
+ cleanup?: StorageCleanup | null;
+ admission?: StorageAdmission;
+ capacity?: StorageCapacity;
+ backups?: BackupStorage;
  sampled_at: string;
  image_layers_bytes: number | null;
- entries: { id: string; name: string; kind: string; size_bytes: number | null; status: string }[];
+ entries: { id: string; name: string; kind: string; size_bytes: number | null; status: string; project?: string }[];
  freshness: ServiceFreshness;
  /** Parts not measured in the last collection; older servers omit it. */
  missing?: StoragePart[] | null;
@@ -2131,7 +2225,7 @@ export function objectAction<T>(body: { action: string; bucket: string; key: str
 export interface DeveloperOverview {
   installation?: string;
   disabled?: boolean;
-  grants: Array<{ID:string; Label:string; Subject:string; Issuer:string; Services:string[]; Environment:string; Logs:boolean; Metadata:boolean; Propose:boolean; Expires:number; LastUsed:number; Revoked:number}>;
+  grants: Array<{ID:string; Label:string; Subject:string; Issuer:string; Services:string[]; Environment:string; Logs:boolean; Diagnostics?:boolean; Metadata:boolean; Propose:boolean; Expires:number; LastUsed:number; Revoked:number}>;
   services: Record<string,{Environment:string; Owner:string; Revision:string; ObservedAt:number; Entries:Record<string,unknown>|null}>;
   changes: Array<{ID:string; Service:string; Subject:string; Name:string; Environment:string; Classification:string; Phase:string; Revision:string; Operation:string; State:string; Reason:string; Evidence:string}>;
   history: Array<{At:number; Actor:string; GrantID:string; Action:string; Target:string; Count:number; Result:string; Request:string}>;
@@ -2211,4 +2305,17 @@ export function captureProfile(id: string, generation: string) {
 
 export function cancelProfile(id: string, profileId: string) {
   return request<{ ok: boolean }>(`${diagnosticPath(id)}/cancel`, jsonBody({ id: profileId }));
+}
+
+export interface WorkloadReport {
+  lines: number; partial: boolean; runtimeSamples: number; elapsedMs: number;
+  workerCpuMs: number; maxRssMiB: number; maxLagMs: number; jobs: number;
+  jobCpuMs: number; jobWallMs: number; jobPeakMiB: number; maxJobCpuMs: number;
+  peakAt?: string; queueSamples: number; maxQueueMs: number; http: number;
+  errors: number; timed: number; maxResponseMs: number;
+}
+
+export function fetchWorkload(id: string, after: string, before: string, signal: AbortSignal) {
+  const params = new URLSearchParams({ after, before });
+  return request<WorkloadReport>(`/api/services/${encodeURIComponent(id)}/workload?${params}`, { signal, cache: 'no-store' });
 }

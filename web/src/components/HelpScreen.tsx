@@ -129,6 +129,21 @@ const helpFaqs: HelpFaq[] = [
     answer: 'Identify the rule producing the noise, compare it with the service baseline in Performance, and narrow the threshold or service scope. Avoid silencing a symptom before checking whether collector freshness or a recent release explains the spike.',
   },
   {
+    category: 'Performance',
+    question: 'How do I find out why a route is slow?',
+    answer: 'Open Performance, then HTTP routes, and open the row. Server time is how long the app took to finish answering. If the average response is much higher, the wait is usually in the connection. Served by splits the route by server, so you can spot one slow instance. For Page loads, the same place shows what the page waited on.',
+  },
+  {
+    category: 'Performance',
+    question: 'What do p95 and “> 5 s” mean?',
+    answer: 'p95 is the time within which 95% of requests finished. It is rounded up to the next timing step: 10, 25, 50, 100, 250 or 500 ms, then 1, 2.5 or 5 s. Slower than the last step shows as > 5 s. Open the row to see how many requests were that slow.',
+  },
+  {
+    category: 'Performance',
+    question: 'How do I compare before and after a release?',
+    answer: 'In Performance, choose a range that starts after the release, open Compared with, and pick a start time before the release. The comparison uses the same length as your range. Short ranges use minute data, which is kept for seven days by default.',
+  },
+  {
     category: 'Deployments',
     question: 'How do I validate a deployment?',
     answer: 'Open the service, confirm the deployment completed, then compare health, error rate, latency, logs, and new issues for the release. A successful command is not enough; verify the live service before treating the deployment as complete.',

@@ -25,6 +25,7 @@ import {
 } from '@/components/ui/table';
 import ErrorState from './ErrorState.tsx';
 import CollectorStatus from './performance/CollectorStatus.tsx';
+import HostCheckPanel from './security/HostCheckPanel.tsx';
 import FindingDetail from './security/FindingDetail.tsx';
 import PolicyDialog from './security/PolicyDialog.tsx';
 import {
@@ -45,7 +46,7 @@ import {
   type SecurityPolicyBody,
   type SecuritySummary,
 } from '@/lib/api.ts';
-import { findingCollector, severityLabel } from '@/lib/security.ts';
+import { findingCollector, inventoryLabels, severityLabel } from '@/lib/security.ts';
 import { timeAgo } from '@/lib/format.ts';
 import { usePanelRead } from '@/lib/use-panel-read.ts';
 
@@ -114,6 +115,7 @@ export function SecurityScreenView({
       )}
       {summary === null && summaryError === null && <Skeleton className="h-24 w-full" aria-label="Loading collector coverage" />}
 
+      {summary?.host_check && <HostCheckPanel key={summary.host_check.checked_at} check={summary.host_check} failed={summaryError !== null} />}
       {inactive && <p className="text-sm">Container monitoring is off. This view retains earlier incidents. VM coverage is unknown.{summary?.last_observed_at && <> Last observed {new Date(summary.last_observed_at).toLocaleString()}.</>}</p>}
       {summary && <p className="text-sm">{summary.collector_open === undefined ? 'Combined totals' : source === 'collector' ? 'Collector totals' : 'Workload totals'} · counts before filtering
         {summary.collector_open !== undefined && <> · Active collector incidents: {summary.collector_open}</>}
@@ -142,6 +144,14 @@ export function SecurityScreenView({
       <Card>
         <CardHeader className="gap-3">
           <CardTitle className="text-base">{source === 'collector' ? 'Collector incidents' : 'Workload findings'}</CardTitle>
+          {source === 'workload' && summary?.inventory_complete !== undefined && (
+            <p className="text-muted-foreground text-sm">
+              {summary.inventory_complete && summary.inventory_at
+                ? <>Inventory as of {new Date(summary.inventory_at).toLocaleString()} · <strong className="text-foreground">{summary.running_priority} active high or critical findings</strong> matched running containers.</>
+                : 'Inventory incomplete. Running matches are unknown.'}
+              {' '}Review unmatched findings against deployment history before resolving them.
+            </p>
+          )}
           {controls}
         </CardHeader>
         <CardContent className="px-0">
@@ -151,7 +161,7 @@ export function SecurityScreenView({
           {findings === null ? (
             error === null && <Skeleton className="m-4 h-40" aria-label="Loading security findings" />
           ) : findings.length === 0 ? (
-            <div className="px-4 py-10 text-center"><ShieldCheck className="text-muted-foreground mx-auto mb-2 h-6 w-6" aria-hidden /><p className="font-medium">{source === 'collector' ? 'No collector incidents' : 'No security findings'}</p><p className="text-muted-foreground text-sm">No episodes match the current filters.</p></div>
+            <div className="px-4 py-10 text-center"><FileQuestion className="text-muted-foreground mx-auto mb-2 h-6 w-6" aria-hidden /><p className="font-medium">{source === 'collector' ? 'No collector incidents' : 'No security findings'}</p><p className="text-muted-foreground text-sm">No episodes match the current filters.</p></div>
           ) : (
             <div className="overflow-x-auto">
               <Table>
@@ -161,6 +171,8 @@ export function SecurityScreenView({
                     <TableRow key={finding.id}>
                       <TableCell className="whitespace-normal">
                         <button type="button" className="text-primary break-all text-left font-mono text-xs underline-offset-4 hover:underline focus-visible:underline" onClick={() => onSelect(finding)}>{finding.rule_id}</button>
+                        {finding.inventory_match && <div className="text-xs">{inventoryLabels[finding.inventory_match]}</div>}
+                        {finding.notification_status === 'degraded' && <div className="text-destructive text-xs">In-app alert failed</div>}
                         <div className="text-muted-foreground text-xs md:hidden break-all">{findingCollector(finding) ?? finding.container_id}</div>
                         <div className="text-muted-foreground text-xs lg:hidden">
                           <span className="sm:hidden">{finding.status} · </span>{finding.occurrence_count} occurrences
@@ -205,6 +217,8 @@ export default function SecurityScreen({
   const [policyTarget, setPolicyTarget] = useState<SecurityPolicy | null | undefined>(undefined);
   const [policyError, setPolicyError] = useState<string | null>(null);
   const [source, setSource] = useState<FindingSource>('workload');
+  const [inventory, setInventory] = useState<'all' | 'priority' | NonNullable<SecurityFinding['inventory_match']>>('all');
+  const inventoryFilter = source === 'workload' && inventory !== 'all' ? inventory : undefined;
   const [severity, setSeverity] = useState<'all' | SecurityFinding['severity']>('all');
   const [status, setStatus] = useState<'all' | SecurityFinding['status']>('open');
   const [searchInput, setSearchInput] = useState('');
@@ -212,10 +226,10 @@ export default function SecurityScreen({
   const [page, setPage] = useState(0);
 
   const readFindings = useCallback((signal: AbortSignal) => fetchSecurityFindings({
-    source, q: query, limit: pageSize + 1, offset: page * pageSize, sort: 'severity',
+    source, inventory: inventoryFilter, q: query, limit: pageSize + 1, offset: page * pageSize, sort: 'severity',
     severity: severity === 'all' ? undefined : severity,
     status: status === 'all' ? undefined : status,
-  }, signal), [source, query, page, severity, status]);
+  }, signal), [source, query, page, severity, status, inventoryFilter]);
   const linkedId = initialFindingId !== dismissedFinding ? initialFindingId : null;
   const readLinkedFinding = useCallback(
     async (signal: AbortSignal) => {
@@ -229,7 +243,7 @@ export default function SecurityScreen({
   );
 
   const summary = usePanelRead('fleet', fetchSecuritySummary, refresh, onUnauthorized);
-  const findings = usePanelRead(JSON.stringify([source, query, page, severity, status]), readFindings, refresh, onUnauthorized);
+  const findings = usePanelRead(JSON.stringify([source, query, page, severity, status, inventoryFilter]), readFindings, refresh, onUnauthorized);
   const policies = usePanelRead('fleet', policiesOpen ? fetchSecurityPolicies : null, refresh, onUnauthorized);
   const linked = usePanelRead(String(linkedId), linkedId != null ? readLinkedFinding : null, refresh, onUnauthorized);
   const load = useCallback(() => setRefresh((value) => value + 1), []);
@@ -306,18 +320,37 @@ export default function SecurityScreen({
           <>
             <div role="group" aria-label="Finding source" className="flex flex-wrap gap-2">
               <Button variant={source === 'workload' ? 'secondary' : 'ghost'} aria-pressed={source === 'workload'} onClick={() => { setSource('workload'); setPage(0); }}>Workload findings</Button>
-              <Button variant={source === 'collector' ? 'secondary' : 'ghost'} aria-pressed={source === 'collector'} onClick={() => { setSource('collector'); setPage(0); }}>Collector incidents</Button>
+              <Button variant={source === 'collector' ? 'secondary' : 'ghost'} aria-pressed={source === 'collector'} onClick={() => { setSource('collector'); setInventory('all'); setPage(0); }}>Collector incidents</Button>
             </div>
+            {source === 'workload' && summary.data?.inventory_complete !== undefined && (
+              <div className="flex flex-wrap items-center gap-2">
+                <Select value={inventory} onValueChange={(value) => {
+                  setInventory(value as typeof inventory);
+                  if (value === 'priority') { setStatus('all'); setSeverity('all'); }
+                  setPage(0);
+                }}>
+                  <SelectTrigger aria-label="Inventory filter"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All workloads</SelectItem>
+                    <SelectItem value="priority">Running · active high and critical</SelectItem>
+                    {Object.entries(inventoryLabels).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+                <Button variant="outline" disabled={!summary.data.inventory_complete} onClick={() => {
+                  setInventory('priority'); setStatus('all'); setSeverity('all'); setSearchInput(''); setQuery(''); setPage(0);
+                }}>Review high and critical matches</Button>
+              </div>
+            )}
             <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr]">
               <form role="search" className="flex gap-2 sm:col-span-2 lg:col-span-1" onSubmit={(event) => { event.preventDefault(); setQuery(searchInput.trim()); setPage(0); }}>
                 <Input value={searchInput} onChange={(event) => setSearchInput(event.target.value)} maxLength={128} placeholder="Search rule or container" aria-label="Search findings" />
                 <Button type="submit" variant="outline">Search</Button>
               </form>
-              <Select value={severity} onValueChange={(value) => { setSeverity(value as typeof severity); setPage(0); }}>
+              <Select disabled={inventoryFilter === 'priority'} value={severity} onValueChange={(value) => { setSeverity(value as typeof severity); setPage(0); }}>
                 <SelectTrigger aria-label="Severity filter"><SelectValue /></SelectTrigger>
                 <SelectContent><SelectItem value="all">All severities</SelectItem><SelectItem value="critical">Critical</SelectItem><SelectItem value="high">High</SelectItem><SelectItem value="medium">Medium</SelectItem><SelectItem value="low">Low</SelectItem></SelectContent>
               </Select>
-              <Select value={status} onValueChange={(value) => { setStatus(value as typeof status); setPage(0); }}>
+              <Select disabled={inventoryFilter === 'priority'} value={status} onValueChange={(value) => { setStatus(value as typeof status); setPage(0); }}>
                 <SelectTrigger aria-label="Status filter"><SelectValue /></SelectTrigger>
                 <SelectContent><SelectItem value="all">All statuses</SelectItem><SelectItem value="open">Open</SelectItem><SelectItem value="acknowledged">Acknowledged</SelectItem><SelectItem value="resolved">Resolved</SelectItem><SelectItem value="suppressed">Suppressed</SelectItem></SelectContent>
               </Select>

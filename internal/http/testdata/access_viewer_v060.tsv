@@ -36,6 +36,7 @@ PUT /api/services/{id}/config	403	403	403
 GET /api/services/{id}/config/detect	403	403	403
 GET /api/onboarding/suggest	403	403	403
 GET /api/services/{id}/metrics	reach	reach	403
+GET /api/services/{id}/workload	reach	reach	403
 GET /api/services/{id}/performance/summary	reach	reach	403
 GET /api/services/{id}/performance/timeline	reach	reach	403
 GET /api/services/{id}/performance/routes	reach	reach	403

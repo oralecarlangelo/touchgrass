@@ -7,6 +7,7 @@ import (
 	"maps"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/client"
@@ -51,6 +52,8 @@ type Client struct {
 	guard            *requestGuard
 	storageGuard     *requestGuard
 	shareImagesUntil atomic.Int64
+	cacheBudgetBytes int64
+	volumeRetryAt    atomic.Pointer[time.Time]
 }
 
 // New builds a Client from the standard Docker environment.

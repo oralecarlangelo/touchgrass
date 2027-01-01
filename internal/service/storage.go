@@ -14,19 +14,32 @@ import (
 
 const storageCollectionFailed = "collection_failed"
 
-// storageRefreshTimeout covers four sequential parts of
-// docker.StoragePartTimeout (200 s) plus headroom; with the 5 s image list the
-// worst-case cycle is about 215 s, under the 5 min minimum interval.
-const storageRefreshTimeout = 4*docker.StoragePartTimeout + 10*time.Second
+const (
+	imageListTimeout      = 5 * time.Second
+	storageRefreshTimeout = docker.StorageCollectionTimeout + 10*time.Second
+	// A slow volume walk can end just before the next clock anchor. Give the
+	// daemon this much idle time, or wait for the following anchor.
+	storageMinIdle = time.Minute
+)
 
 type storageQuerier interface {
 	StorageUsage(context.Context) (model.StorageUsage, error)
+}
+
+type progressiveStorageQuerier interface {
+	ProgressiveStorageUsage(context.Context, func(model.StorageUsage)) (model.StorageUsage, error)
 }
 
 // StorageUsage returns storage accounting when supported by the daemon adapter.
 func (s *System) StorageUsage(context.Context) (model.StorageUsage, error) {
 	s.storageMu.RLock()
 	usage := s.storage
+	if usage.Cleanup != nil {
+		preview := *usage.Cleanup
+		usage.Cleanup = &preview
+	}
+
+	usage.Applications = append([]model.ApplicationStorage{}, usage.Applications...)
 	usage.Entries = append([]model.StorageEntry{}, usage.Entries...)
 	usage.Missing = append([]string{}, usage.Missing...)
 	maxAge := s.storageMaxAge
@@ -37,10 +50,22 @@ func (s *System) StorageUsage(context.Context) (model.StorageUsage, error) {
 		usage.Freshness.LastErrorCategory = "stale"
 	}
 
+	complete := usage.Freshness.Complete && len(usage.Missing) == 0
+	onlyVolumesMissing := slices.Equal(usage.Missing, []string{docker.StoragePartVolumes})
+
+	if usage.Freshness.Stale || usage.Freshness.ObservedAt == nil || (!complete && !onlyVolumesMissing) {
+		usage.Applications = []model.ApplicationStorage{}
+		usage.Cleanup = nil
+	}
+
 	return usage, nil
 }
 
-func (s *System) collectStorage(ctx context.Context) (model.StorageUsage, error) {
+func (s *System) collectStorage(ctx context.Context, publish func(model.StorageUsage)) (model.StorageUsage, error) {
+	if reader, ok := s.docker.(progressiveStorageQuerier); ok {
+		return reader.ProgressiveStorageUsage(ctx, publish)
+	}
+
 	reader, ok := s.docker.(storageQuerier)
 	if !ok {
 		return model.StorageUsage{}, errors.New("docker storage accounting unavailable")
@@ -55,7 +80,9 @@ func (s *System) runStorageRefresh(ctx context.Context, interval time.Duration) 
 	}
 
 	s.storageMu.Lock()
-	s.storageMaxAge = 2 * interval
+	// A full sample is dated at scan start and stays in place while the
+	// next scan runs. Allow for both scans and the idle interval between.
+	s.storageMaxAge = max(2*interval, interval+storageMinIdle+2*(storageRefreshTimeout+imageListTimeout))
 	s.storageMu.Unlock()
 	s.refreshStorage(ctx)
 
@@ -69,8 +96,8 @@ func (s *System) runStorageRefresh(ctx context.Context, interval time.Duration) 
 		case <-ctx.Done():
 			return
 		case <-timer.C:
-			timer.Reset(nextStorageDelay(time.Now(), interval))
 			s.refreshStorage(ctx)
+			timer.Reset(nextStorageDelay(time.Now(), interval))
 		case <-s.imageRefresh:
 			s.refreshImages(ctx)
 		}
@@ -84,7 +111,12 @@ func nextStorageDelay(now time.Time, interval time.Duration) time.Duration {
 
 	anchor := now.UTC().Add(-phase).Truncate(interval).Add(phase)
 
-	return interval - now.Sub(anchor)
+	delay := interval - now.Sub(anchor)
+	if delay < storageMinIdle {
+		delay += interval
+	}
+
+	return delay
 }
 
 func (s *System) refreshImages(ctx context.Context) {
@@ -92,7 +124,7 @@ func (s *System) refreshImages(ctx context.Context) {
 		return
 	}
 
-	imagesCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	imagesCtx, cancel := context.WithTimeout(ctx, imageListTimeout)
 	defer cancel()
 
 	s.storageMu.Lock()
@@ -154,7 +186,9 @@ func (s *System) publishImages(done chan struct{}, images []model.ImageView, err
 }
 
 func (s *System) refreshStorage(ctx context.Context) {
-	s.storageRefreshMu.Lock()
+	if !s.storageRefreshMu.TryLock() {
+		return
+	}
 	defer s.storageRefreshMu.Unlock()
 
 	observedAt := time.Now().UTC()
@@ -164,20 +198,46 @@ func (s *System) refreshStorage(ctx context.Context) {
 
 	s.refreshImages(ctx)
 
-	// Each of the four storage parts has its own daemon deadline; this outer
-	// bound only adds headroom and stays well under the 5 min refresh floor.
+	s.storageMu.RLock()
+	generation := s.imageGeneration
+	s.storageMu.RUnlock()
+
 	storageCtx, cancelStorage := context.WithTimeout(ctx, storageRefreshTimeout)
-	usage, storageErr := s.collectStorage(storageCtx)
+	usage, storageErr := s.collectStorage(storageCtx, func(partial model.StorageUsage) {
+		s.publishStorageProgress(observedAt, partial, generation)
+	})
 
 	cancelStorage()
-	s.applyStorage(observedAt, usage, storageErr)
+	s.applyStorage(observedAt, usage, storageErr, generation)
 }
 
-func (s *System) applyStorage(observedAt time.Time, usage model.StorageUsage, storageErr error) {
+// Keep a valid complete inventory visible until the new scan finishes.
+func (s *System) publishStorageProgress(observedAt time.Time, usage model.StorageUsage, generation uint64) {
+	s.storageMu.Lock()
+	defer s.storageMu.Unlock()
+
+	prior := s.storage.Freshness
+	if prior.Complete && !prior.Stale && prior.ObservedAt != nil && (s.storageMaxAge <= 0 || time.Since(*prior.ObservedAt) <= s.storageMaxAge) {
+		return
+	}
+
+	if generation != s.imageGeneration {
+		usage.Cleanup = nil
+	}
+
+	usage.Freshness = model.CollectionFreshness{ObservedAt: &observedAt}
+	s.storage = usage
+}
+
+func (s *System) applyStorage(observedAt time.Time, usage model.StorageUsage, storageErr error, generation uint64) {
 	failed := s.logStorageFailures(storageErr)
 
 	s.storageMu.Lock()
 	defer s.storageMu.Unlock()
+
+	if generation != s.imageGeneration {
+		usage.Cleanup = nil
+	}
 
 	if storageErr == nil {
 		usage.Missing = []string{}
@@ -234,9 +294,9 @@ func (s *System) logStorageFailures(err error) []docker.StoragePartError {
 
 var storagePartNames = []string{docker.StoragePartImages, docker.StoragePartContainers, docker.StoragePartVolumes, docker.StoragePartBuildCache}
 
+// Omit volumes so that a partial project snapshot never includes old sizes.
 var storagePartKinds = map[string]string{
 	docker.StoragePartContainers: "container",
-	docker.StoragePartVolumes:    "volume",
 	docker.StoragePartBuildCache: "build cache",
 }
 

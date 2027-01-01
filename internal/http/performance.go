@@ -59,6 +59,7 @@ func (s *Server) handlePerformanceRoutes(w nethttp.ResponseWriter, r *nethttp.Re
 		return
 	}
 
+	query.GroupBy = r.URL.Query().Get("group_by")
 	query.BrowserKind = r.URL.Query().Get("browser_kind")
 	switch query.BrowserKind {
 	case "", "PAGE", "NAV", "LOAD":
@@ -115,6 +116,7 @@ func (s *Server) performanceQuery(w nethttp.ResponseWriter, r *nethttp.Request) 
 	query := model.PerformanceQuery{
 		ServiceID:   r.PathValue("id"),
 		Resolution:  values.Get("resolution"),
+		Method:      values.Get("method"),
 		RouteFamily: values.Get("route_family"),
 		Sort:        values.Get("sort"),
 	}
@@ -127,6 +129,11 @@ func (s *Server) performanceQuery(w nethttp.ResponseWriter, r *nethttp.Request) 
 	if err == nil {
 		query.End, err = parsePerformanceTime(values.Get("end"))
 	}
+
+	if err == nil {
+		query.CompareStart, err = parsePerformanceTime(values.Get("compare_start"))
+	}
+
 	if err == nil {
 		query.Limit, err = parsePerformanceLimit(values.Get("limit"))
 	}

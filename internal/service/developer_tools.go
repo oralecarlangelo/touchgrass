@@ -86,7 +86,7 @@ func (d *Developer) dispatch(ctx context.Context, c *toolCall) (any, error) {
 
 	tool := c.event.Action
 	if tool == "identity" {
-		return model.DeveloperIdentity{ID: g.ID, Label: g.Label, Environment: g.Environment, Services: g.Services, Expires: g.Expires, Logs: g.Logs, Metadata: g.Metadata, Propose: g.Propose}, nil
+		return model.DeveloperIdentity{ID: g.ID, Label: g.Label, Environment: g.Environment, Services: g.Services, Expires: g.Expires, Logs: g.Logs, Diagnostics: g.Diagnostics, Metadata: g.Metadata, Propose: g.Propose}, nil
 	}
 
 	if tool == "list_services" {
@@ -116,6 +116,8 @@ func (d *Developer) dispatch(ctx context.Context, c *toolCall) (any, error) {
 	c.event.Target = in.Service
 
 	switch tool {
+	case "diagnose_service":
+		return d.diagnose(ctx, c)
 	case "search_logs", "summarize_logs":
 		c.input.Services = []string{in.Service}
 		return d.developerLogs(ctx, c)
@@ -312,7 +314,7 @@ func (d *Developer) listGranted(ctx context.Context, c *toolCall) (any, error) {
 		}
 
 		health, probe := d.machines.health(id, target.URL, time.Now())
-		rows = append(rows, map[string]any{"id": id, "health": health, "probe": probe, "containers": m.Containers, "owner": m.Owner, "environment": g.Environment, "logs": g.Logs, sourceField: developerSDK, "metadata": g.Metadata, "propose": g.Propose, "inventory": freshness(m), "observed_at": m.ObservedAt})
+		rows = append(rows, map[string]any{"id": id, "health": health, "probe": probe, "containers": m.Containers, "owner": m.Owner, "environment": g.Environment, "logs": g.Logs, "diagnostics": g.Diagnostics, sourceField: developerSDK, "metadata": g.Metadata, "propose": g.Propose, "inventory": freshness(m), "observed_at": m.ObservedAt})
 	}
 
 	c.event.Count = len(rows)

@@ -16,16 +16,18 @@ const defaultSourceTimeout = 5 * time.Second
 
 // PostgresConfig wires a fixed-query PostgreSQL collector.
 type PostgresConfig struct {
-	Runner    Runner
-	Container string
-	Address   string
-	User      string
-	Database  string
-	Timeout   time.Duration
+	DatabaseOnly bool
+	Runner       Runner
+	Container    string
+	Address      string
+	User         string
+	Database     string
+	Timeout      time.Duration
 }
 
 // Postgres collects privacy-safe PostgreSQL aggregate statistics.
 type Postgres struct {
+	queries []postgresQuery
 	runner  Runner
 	command string
 	args    []string
@@ -92,7 +94,39 @@ func NewPostgres(cfg PostgresConfig) *Postgres {
 
 	args = append(args, "-X", "-q", "-A", "-t", "-F", "\t", "-U", cfg.User, "-d", cfg.Database, "-f", "-")
 
-	return &Postgres{runner: runner, timeout: timeout, command: command, args: args}
+	queries := postgresMetricQueries
+	if cfg.DatabaseOnly {
+		queries = databaseMetricQueries()
+	}
+
+	return &Postgres{runner: runner, timeout: timeout, command: command, args: args, queries: queries}
+}
+
+// Shared servers have cluster-wide WAL and writer statistics. Exclude those
+// signals and scope activity to the selected database, excluding the probe.
+func databaseMetricQueries() []postgresQuery {
+	queries := make([]postgresQuery, 0, len(postgresMetricQueries))
+	for _, query := range postgresMetricQueries {
+		switch query.category {
+		case "bgwriter", "wal":
+			continue
+		case "activity":
+			query.query = `/* touchgrass:activity */
+WITH clients AS (
+ SELECT state, wait_event FROM pg_stat_activity
+ WHERE datname = current_database() AND pid <> pg_backend_pid()
+)
+SELECT 'connections_total', count(*) FROM clients
+UNION ALL SELECT 'connections_active', count(*) FROM clients WHERE state='active'
+UNION ALL SELECT 'connections_waiting', count(*) FROM clients WHERE wait_event IS NOT NULL
+UNION ALL SELECT 'connections_idle_in_transaction', count(*) FROM clients WHERE state='idle in transaction'
+UNION ALL SELECT 'max_connections', setting::numeric FROM pg_settings WHERE name='max_connections'`
+		}
+
+		queries = append(queries, query)
+	}
+
+	return queries
 }
 
 // Collect reads all supported aggregate views. Optional view failures are
@@ -103,13 +137,13 @@ func (p *Postgres) Collect(ctx context.Context) (model.PostgresSnapshot, error) 
 	ctx, cancel := context.WithTimeout(ctx, p.timeout)
 	defer cancel()
 
-	raw, err := p.runner.Run(ctx, p.command, postgresBatch(), p.args...)
+	raw, err := p.runner.Run(ctx, p.command, postgresBatch(p.queries), p.args...)
 	if err != nil {
 		return snapshot, errors.New("postgres_database_unavailable")
 	}
 
 	results := postgresResults(string(raw))
-	for _, query := range postgresMetricQueries {
+	for _, query := range p.queries {
 		output := results[query.category]
 		if output == "" {
 			if query.required {
@@ -151,9 +185,9 @@ func (p *Postgres) Collect(ctx context.Context) (model.PostgresSnapshot, error) 
 
 // Each query runs in its own transaction. psql continues after an unavailable
 // optional view and reports its status without copying stderr into the result.
-func postgresBatch() string {
+func postgresBatch(queries []postgresQuery) string {
 	var batch strings.Builder
-	for _, query := range postgresMetricQueries {
+	for _, query := range queries {
 		batch.WriteString(query.query + ";\n\\echo tg_" + query.category + " :ERROR\n")
 	}
 

@@ -42,3 +42,45 @@ file increments the source's dropped-record counter.
 
 To roll back, unset both source variables and restart Touchgrass. Existing
 findings remain available for their normal retention period.
+
+## Review findings against inventory
+
+Under **Container security**, select **Review high and critical matches** to
+clear the search and focus on open or acknowledged high and critical findings
+whose exact container ID was running at the displayed inventory time. Check
+that timestamp and collector coverage before acting. This snapshot can age
+between scans. If inventory is incomplete, running matches are unknown and an
+empty priority list cannot establish recovery.
+
+Use **All workloads** to return to the full history. **No running match**
+includes stopped, replaced and absent containers. Compare the original ID,
+last observation and deployment history before resolving an episode.
+**Host event** identifies an external security stream. Collector incidents
+remain on their own tab. Changing filters never acknowledges, suppresses or
+resolves an episode.
+
+The detail view shows whether Touch Grass recorded an in-app alert when the
+episode opened. A recorded alert does not confirm external delivery or human
+review. If recording failed, verify the notification service and check the
+findings list directly. No record can also mean the severity was outside the
+configured alert policy.
+
+## Optional aggregate host check
+
+Set `TOUCHGRASS_HOST_CHECK_FILE` to an absolute local JSON path and restart
+the console. The trusted producer should atomically replace a regular file in
+a protected directory, owned by root and readable by the console group (0640).
+Use a static human label and fixed lower-case counter names. Never include
+identifiers, free text, account information or individual records.
+
+```json
+{"label":"Queue review","checked_at":"2026-12-31T00:00:00Z","state":"review","counts":{"retry_limit":2,"pending_review":1}}
+```
+
+The fleet security summary reads up to 4 KiB on demand. Each of at most 16
+counters is an unsigned 32-bit integer. The producer supplies `ok`, `review`
+or `error` with an RFC 3339 timestamp. A successful check can have empty
+counts. Errors, missing or invalid reports and snapshots aged 35 minutes
+or more hide counts. Use Refresh to load a new snapshot. No background
+request or notification is generated. Remove the setting and restart to
+disable the panel.

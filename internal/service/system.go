@@ -68,6 +68,7 @@ type System struct {
 	storageMu        sync.RWMutex
 	storageRefreshMu sync.Mutex
 	imageRead        chan struct{}
+	imageGeneration  uint64
 	imageFullAt      time.Time
 	images           []model.ImageView
 	imagesFreshness  model.CollectionFreshness
@@ -163,6 +164,10 @@ func (s *System) PruneImages(ctx context.Context) (model.ImagePruneView, error) 
 	}
 
 	report, err := s.docker.PruneImages(ctx)
+	if errors.Is(err, docker.ErrPruneProtected) {
+		return model.ImagePruneView{}, fmt.Errorf("%w: tag protected untagged images before cleanup", ErrConflict)
+	}
+
 	if err != nil {
 		return model.ImagePruneView{}, err
 	}

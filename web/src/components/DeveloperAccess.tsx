@@ -140,12 +140,13 @@ export default function DeveloperAccess({
               const f = new FormData(e.currentTarget);
               const Services = [selected, ...f.getAll('extra')];
               const Logs = f.has('logs'),
+                Diagnostics = f.has('diagnostics'),
                 Propose = f.has('propose');
-              if (!Logs && !metadata) {
+              if (!Logs && !Diagnostics && !metadata) {
                 setProblem('Select a permission.');
                 return;
               }
-              const rights = [Logs && 'logs', metadata && 'environment names', Propose && 'requests']
+              const rights = [Logs && 'logs', Diagnostics && 'performance diagnostics', metadata && 'environment names', Propose && 'requests']
                 .filter(Boolean)
                 .join(', ');
               void act(
@@ -157,6 +158,7 @@ export default function DeveloperAccess({
                   Environment: env,
                   Services,
                   Logs,
+                  Diagnostics,
                   Metadata: metadata,
                   Propose,
                 },
@@ -217,6 +219,9 @@ export default function DeveloperAccess({
             </fieldset>
             <div className="flex flex-wrap gap-4">
               <label>
+                <input type="checkbox" name="diagnostics" /> Read performance and deployment summaries
+              </label>
+              <label>
                 <input type="checkbox" name="logs" defaultChecked /> Read sanitized logs
               </label>
               <label>
@@ -262,7 +267,7 @@ export default function DeveloperAccess({
                     </p>
                     <p>
                       {g.Environment} · {g.Services.join(', ')} ·{' '}
-                      {[g.Logs && 'Logs', g.Metadata && 'Names', g.Propose && 'Requests']
+                      {[g.Logs && 'Logs', g.Diagnostics && 'Diagnostics', g.Metadata && 'Names', g.Propose && 'Requests']
                         .filter(Boolean)
                         .join(' / ')}
                     </p>
@@ -447,6 +452,7 @@ function ProfileSetup({ installation, grants, issued }: {
   const valid = /^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/.test(name);
   const tools = [
     'list_services',
+    ...(grant?.Diagnostics ? ['diagnose_service'] : []),
     ...(grant?.Logs ? ['search_logs', 'summarize_logs', 'get_trace'] : []),
     ...(grant?.Metadata ? ['get_env_status'] : []),
     ...(grant?.Propose ? ['propose_env_change', 'get_change_status'] : []),

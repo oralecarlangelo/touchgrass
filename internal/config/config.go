@@ -44,6 +44,7 @@ const (
 	defaultSQLiteMaxBytes                = "4294967296"
 	defaultSQLiteBackupDir               = "./backups/sqlite"
 	defaultSQLiteBackupKeep              = "14"
+	defaultBuildCacheBudgetBytes         = "10737418240"
 	defaultRetentionPerformance          = "168h"
 	defaultRetentionPerfHourly           = "720h"
 	defaultPerformanceInterval           = "30s"
@@ -89,6 +90,9 @@ const (
 	sqliteMaxBytesEnvVar                 = "TOUCHGRASS_SQLITE_MAX_BYTES"
 	sqliteBackupDirEnvVar                = "TOUCHGRASS_SQLITE_BACKUP_DIR"
 	sqliteBackupKeepEnvVar               = "TOUCHGRASS_SQLITE_BACKUP_KEEP"
+	sqliteBackupCompressEnvVar           = "TOUCHGRASS_SQLITE_BACKUP_COMPRESS"
+	deployGuardEnvVar                    = "TOUCHGRASS_DEPLOY_GUARD"
+	buildCacheBudgetEnvVar               = "TOUCHGRASS_BUILD_CACHE_BUDGET_BYTES"
 	retentionPerformanceEnvVar           = "TOUCHGRASS_RETENTION_PERFORMANCE"
 	retentionPerformanceHourlyEnvVar     = "TOUCHGRASS_RETENTION_PERFORMANCE_HOURLY"
 	routeLabelsEnvVar                    = "TOUCHGRASS_ROUTE_LABELS"
@@ -186,14 +190,21 @@ type Config struct {
 	SQLiteMaxBytes int64
 	// SQLiteBackupDir contains online SQLite snapshots.
 	SQLiteBackupDir string
-	// SQLiteBackupKeep bounds the newest online SQLite snapshots retained.
+	// SQLiteBackupKeep controls raw expiry or the review threshold when compressing.
 	SQLiteBackupKeep int
+	// SQLiteBackupCompress archives older snapshots instead of expiring raw copies.
+	SQLiteBackupCompress bool
+	// DeployGuard enables pre-deployment capacity checks.
+	DeployGuard bool
+	// BuildCacheBudgetBytes sets the host build cache review threshold.
+	BuildCacheBudgetBytes int64
 	// RetentionPerformance bounds minute and hourly aggregate history.
 	RetentionPerformance       time.Duration
 	RetentionPerformanceHourly time.Duration
 	// NginxTimingLog is an absolute path to the dedicated privacy-safe JSONL
-	// source. Empty disables only the Nginx collector.
-	NginxTimingLog string
+	// source. Empty disables only the primary Nginx collector.
+	NginxTimingLog     string
+	PerformanceSources []PerformanceSource
 	// RouteLabels is an operator-reviewed CSV of additional fixed labels, never raw paths.
 	RouteLabels string
 	// PerformanceServiceID attaches native source aggregates to one known
@@ -275,6 +286,9 @@ type storageConfig struct {
 	maxBytes                      int64
 	backupDir                     string
 	backupKeep                    int
+	backupCompress                bool
+	deployGuard                   bool
+	buildCacheBudgetBytes         int64
 	retentionPerformance          time.Duration
 	retentionPerformanceHourly    time.Duration
 	retentionSecurityObservations time.Duration
@@ -283,6 +297,7 @@ type storageConfig struct {
 }
 
 type performanceConfig struct {
+	additional                    []PerformanceSource
 	routeLabels                   string
 	postgresAddress, redisAddress string
 	redisTLS                      bool
@@ -387,9 +402,13 @@ func load(getenv func(string) string) (Config, error) {
 		SQLiteMaxBytes:             storage.maxBytes,
 		SQLiteBackupDir:            storage.backupDir,
 		SQLiteBackupKeep:           storage.backupKeep,
+		SQLiteBackupCompress:       storage.backupCompress,
+		DeployGuard:                storage.deployGuard,
+		BuildCacheBudgetBytes:      storage.buildCacheBudgetBytes,
 		RetentionPerformance:       storage.retentionPerformance,
 		RetentionPerformanceHourly: storage.retentionPerformanceHourly,
 		NginxTimingLog:             performance.nginxTimingLog,
+		PerformanceSources:         performance.additional,
 		RouteLabels:                performance.routeLabels,
 		PerformanceServiceID:       performance.serviceID,
 		PostgresAddress:            performance.postgresAddress, RedisAddress: performance.redisAddress, RedisTLS: performance.redisTLS,
@@ -473,10 +492,13 @@ func loadPerformance(getenv func(string) string, database databaseConfig) (perfo
 		return performanceConfig{}, fmt.Errorf("%s is required when a performance source is enabled", performanceServiceIDEnvVar)
 	}
 
-	return performanceConfig{
+	cfg := performanceConfig{
 		postgresAddress: pg, redisAddress: redis, redisTLS: tls == "on",
 		nginxTimingLog: path, serviceID: serviceID, interval: interval, routeLabels: labels,
-	}, nil
+	}
+	cfg.additional, err = loadPerformanceSources(getenv, cfg, database)
+
+	return cfg, err
 }
 
 // loadStorage validates bounded SQLite maintenance settings.
@@ -523,13 +545,43 @@ func loadStorage(getenv func(string) string) (storageConfig, error) {
 		return storageConfig{}, err
 	}
 
+	compress, err := optIn(getenv, sqliteBackupCompressEnvVar)
+	if err != nil {
+		return storageConfig{}, err
+	}
+
+	guard, err := optIn(getenv, deployGuardEnvVar)
+	if err != nil {
+		return storageConfig{}, err
+	}
+
+	budget, err := parsePositiveInt64(getenv, buildCacheBudgetEnvVar, defaultBuildCacheBudgetBytes)
+	if err != nil {
+		return storageConfig{}, err
+	}
+
 	return storageConfig{
+		backupCompress: compress, deployGuard: guard, buildCacheBudgetBytes: budget,
 		maintenanceInterval: interval, maxBytes: maxBytes, backupDir: backupDir, backupKeep: backupKeep,
 		retentionPerformance: retentionPerformance, retentionPerformanceHourly: retentionHourly,
 		retentionSecurityObservations: retentionSecurityObservations,
 		retentionContainerEvents:      retentionContainerEvents,
 		retentionSecurityFindings:     retentionSecurityFindings,
 	}, nil
+}
+
+func optIn(getenv func(string) string, key string) (bool, error) {
+	raw := getenv(key)
+	if raw == "" {
+		return false, nil
+	}
+
+	enabled, err := strconv.ParseBool(raw)
+	if err != nil {
+		return false, fmt.Errorf("invalid %s: want boolean", key)
+	}
+
+	return enabled, nil
 }
 
 // loadListen validates the listen address, database path, and environment.

@@ -100,6 +100,7 @@ export default function AppShell({
             <span className="text-sm font-semibold tracking-tight">touchgrass</span>
             {limited && (
               <Badge
+                className="hidden sm:inline-flex"
                 variant="secondary"
                 title={
                   isScoped(session)

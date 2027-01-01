@@ -194,9 +194,15 @@ type ContainerEvent struct {
 	Expected       bool      `json:"expected"`
 }
 
-// PerformanceRange bounds aggregate reads.
+// UpstreamNone marks a request answered without contacting an upstream.
+const UpstreamNone = "none"
+
+// PerformanceRange bounds aggregate reads. Method and RouteFamily narrow HTTP
+// buckets only.
 type PerformanceRange struct {
 	BrowserKind string
+	Method      string
+	RouteFamily string
 	ServiceID   string
 	Start       time.Time
 	End         time.Time
@@ -210,15 +216,22 @@ const (
 	PerformanceResolutionHour   = "hour"
 )
 
+// PerformanceGroupUpstream splits one route into a row per upstream.
+const PerformanceGroupUpstream = "upstream"
+
 // PerformanceQuery is the bounded investigation filter shared by the global
-// and service-scoped APIs.
+// and service-scoped APIs. CompareStart moves the comparison window, which
+// otherwise ends where the selected window starts.
 type PerformanceQuery struct {
-	BrowserKind string
-	ServiceID   string
-	Start       time.Time
-	End         time.Time
-	Resolution  string
-	RouteFamily string
-	Sort        string
-	Limit       int
+	BrowserKind  string
+	ServiceID    string
+	Start        time.Time
+	End          time.Time
+	CompareStart time.Time
+	Resolution   string
+	Method       string
+	RouteFamily  string
+	GroupBy      string
+	Sort         string
+	Limit        int
 }

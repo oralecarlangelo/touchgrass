@@ -421,6 +421,8 @@ func (s *System) forgetImage(id string) {
 // Invalidate the in-flight read before queuing reconciliation. The previous
 // caller still closes its completion channel, but can no longer publish.
 func (s *System) invalidateImagesLocked(queue bool) {
+	s.imageGeneration++
+	s.storage.Cleanup = nil
 	s.imageRead = nil
 	s.imagesFreshness.Stale = true
 	s.imagesFreshness.LastErrorCategory = "refresh_pending"
@@ -436,11 +438,16 @@ func (s *System) invalidateImagesLocked(queue bool) {
 // afterImageChange refreshes the cache now so the next list is correct;
 // a failed refresh leaves it marked stale.
 func (s *System) afterImageChange(ctx context.Context) {
+	s.invalidateImages()
+	s.refreshImages(context.WithoutCancel(ctx))
+}
+
+// Invalidate both image views before refreshing the fast inventory. A slow
+// storage scan that already sampled the old images must not reinstate its preview.
+func (s *System) invalidateImages() {
 	s.storageMu.Lock()
 	s.invalidateImagesLocked(false)
 	s.storageMu.Unlock()
-
-	s.refreshImages(context.WithoutCancel(ctx))
 }
 
 // cachedImage returns the cached view of id, or a bare one if the

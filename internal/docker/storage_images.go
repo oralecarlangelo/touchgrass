@@ -36,7 +36,11 @@ type inventoryStorage struct {
 
 // StorageWithImages publishes a validated current inventory during the layer
 // scan. An unavailable or ambiguous result requests a normal list via nil.
-func (c *Client) StorageWithImages(ctx context.Context, publish func([]Image)) (model.StorageUsage, error) {
+func (c *Client) StorageWithImages(
+	ctx context.Context,
+	publish func([]Image),
+	progress func(model.StorageUsage),
+) (model.StorageUsage, error) {
 	parts := &inventoryStorage{
 		pacedStorage: pacedStorage{storageEngine: c.cli},
 		observe: func(usage types.DiskUsage, err error) {
@@ -50,7 +54,7 @@ func (c *Client) StorageWithImages(ctx context.Context, publish func([]Image)) (
 		},
 	}
 
-	return collectStorageParts(ctx, c.storageGuard, parts, StoragePartTimeout)
+	return c.collectStorageParts(ctx, parts, volumeTimeout, progress)
 }
 
 func (c *Client) inventoryFromLayers(ctx context.Context, rows []*image.Summary) []Image {

@@ -11,7 +11,7 @@ import (
 
 type sharedStorageQuerier interface {
 	CanShareImages() bool
-	StorageWithImages(context.Context, func([]docker.Image)) (model.StorageUsage, error)
+	StorageWithImages(context.Context, func([]docker.Image), func(model.StorageUsage)) (model.StorageUsage, error)
 }
 
 // Keep cold starts, periodic reconciliation, degraded reads and edit refreshes
@@ -36,6 +36,7 @@ func (s *System) refreshSharedStorage(ctx context.Context, started time.Time) bo
 
 	done := make(chan struct{})
 	s.imageRead = done
+	generation := s.imageGeneration
 	s.storageMu.Unlock()
 
 	storageCtx, cancel := context.WithTimeout(ctx, storageRefreshTimeout)
@@ -53,10 +54,12 @@ func (s *System) refreshSharedStorage(ctx context.Context, started time.Time) bo
 
 	usage, err := reader.StorageWithImages(storageCtx, func(images []docker.Image) {
 		candidates <- images
+	}, func(partial model.StorageUsage) {
+		s.publishStorageProgress(started, partial, generation)
 	})
 
 	worker.Wait()
-	s.applyStorage(started, usage, err)
+	s.applyStorage(started, usage, err, generation)
 
 	return true
 }
@@ -73,7 +76,7 @@ func (s *System) awaitInventory(ctx context.Context, done chan struct{}, candida
 
 			return
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(imageListTimeout):
 	case <-ctx.Done():
 	}
 
@@ -95,7 +98,7 @@ func (s *System) awaitInventory(ctx context.Context, done chan struct{}, candida
 
 	s.logger.Info("storage image inventory fallback", "duration_ms", time.Since(started).Milliseconds())
 
-	listCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	listCtx, cancel := context.WithTimeout(ctx, imageListTimeout)
 	defer cancel()
 
 	images, err := s.collectImages(listCtx)

@@ -12,7 +12,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { TableCell, TableRow } from '@/components/ui/table';
 import type { ImageView } from '@/lib/api.ts';
-import { formatBytes, formatTime, timeAgo } from '@/lib/format.ts';
+import { formatBinaryBytes, formatTime, timeAgo } from '@/lib/format.ts';
 import CopyButton from './CopyButton.tsx';
 import { shortTag, splitImageName } from './image-name.ts';
 import { onlyNameReason } from './RemoveTagDialog.tsx';
@@ -99,7 +99,7 @@ function ImageRow({
         </div>
       </TableCell>
       <TableCell><StatusBadge image={image} /></TableCell>
-      <TableCell className="text-right font-mono tabular-nums">{formatBytes(image.size_bytes)}</TableCell>
+      <TableCell className="text-right font-mono tabular-nums">{formatBinaryBytes(image.size_bytes)}</TableCell>
       <TableCell className="text-right font-mono tabular-nums">{image.containers}</TableCell>
       <TableCell className="text-muted-foreground text-xs whitespace-nowrap">
         <time dateTime={image.created_at} title={formatTime(image.created_at)}>{timeAgo(image.created_at)}</time>

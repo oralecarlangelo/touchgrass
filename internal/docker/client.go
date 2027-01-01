@@ -51,6 +51,7 @@ type Client struct {
 	cli              *client.Client
 	guard            *requestGuard
 	storageGuard     *requestGuard
+	shareImagesUntil atomic.Int64
 	cacheBudgetBytes int64
 	volumeRetryAt    atomic.Pointer[time.Time]
 }

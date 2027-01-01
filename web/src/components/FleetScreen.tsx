@@ -2,6 +2,7 @@ import { useLocationHash } from '@/lib/use-location-hash.ts';
 import { isDiagnosticTarget } from '@/lib/diagnostics.ts';
 import ClusterFleet from './ClusterFleet.tsx';
 import MachineFleet from './MachineFleet.tsx';
+import ProjectCoveragePanel from './ProjectCoverage.tsx';
 import { Fragment, lazy, Suspense, useEffect, useRef, useState } from 'react';
 
 import { Badge } from '@/components/ui/badge';
@@ -35,6 +36,7 @@ import {
   isUnauthorized,
   type ContainerFreshness,
   type FleetContainer,
+  type FleetCoverage,
   type HistoryPoint,
   type SystemSnapshot,
 } from '@/lib/api.ts';
@@ -149,6 +151,7 @@ const containerFilters = ['all', 'running', 'stopped', 'unknown', 'risky'] as co
 interface ContainerPage {
   scope: string;
   rows: FleetContainer[];
+  coverage?: FleetCoverage;
   freshness: ContainerFreshness;
   hasNext: boolean;
 }
@@ -209,17 +212,18 @@ function Inventory({ onUnauthorized, onSelectService, onSelectContainer, isAdmin
   const promoteTrigger = useRef<HTMLButtonElement | null>(null);
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState('');
+  const [project, setProject] = useState<string>();
   const [filter, setFilter] = useState<(typeof containerFilters)[number]>('all');
   const [sort, setSort] = useState('cpu');
   const [page, setPage] = useState(0);
   const [systemAttempt, setSystemAttempt] = useState(0);
   const [containersAttempt, setContainersAttempt] = useState(0);
   const [historyAttempt, setHistoryAttempt] = useState(0);
-  const pageScope = JSON.stringify([page, filter, search, sort]);
+  const pageScope = JSON.stringify([page, filter, search, sort, project]);
   const containers = containerPage?.scope === pageScope ? containerPage.rows : null;
   const freshness = containerPage?.freshness ?? null;
   const containersError = containerFailure?.scope === pageScope ? containerFailure.message : null;
-  const showingTopPage = page === 0 && search === '' && filter === 'all' && sort === 'cpu';
+  const showingTopPage = project === undefined && page === 0 && search === '' && filter === 'all' && sort === 'cpu';
 
   useEffect(() => {
     const controller = new AbortController();
@@ -268,12 +272,12 @@ function Inventory({ onUnauthorized, onSelectService, onSelectContainer, isAdmin
       running = true;
       try {
         const fleet = await fetchFleetContainerPage({
-          offset: page * containerPageSize, limit: containerPageSize + 1, sort, filter, search,
+          offset: page * containerPageSize, limit: containerPageSize + 1, sort, filter, search, project,
         }, controller.signal);
         if (!controller.signal.aborted) {
           setContainerPage({
             scope: pageScope, rows: fleet.containers.slice(0, containerPageSize), freshness: fleet.freshness,
-            hasNext: fleet.containers.length > containerPageSize,
+            coverage: fleet.coverage, hasNext: fleet.containers.length > containerPageSize,
           });
           if (showingTopPage) setTopCPU(fleet.containers.slice(0, 5).filter((container) => (container.cpu_percent ?? 0) > 0));
           setContainerFailure(null);
@@ -298,7 +302,7 @@ function Inventory({ onUnauthorized, onSelectService, onSelectContainer, isAdmin
       controller.abort();
       if (timer !== undefined) clearTimeout(timer);
     };
-  }, [showDocker, containersAttempt, filter, onUnauthorized, page, pageScope, search, showingTopPage, sort]);
+  }, [showDocker, containersAttempt, filter, onUnauthorized, page, pageScope, project, search, showingTopPage, sort]);
 
   useEffect(() => {
     if (!historyOpen) return;
@@ -526,6 +530,27 @@ function Inventory({ onUnauthorized, onSelectService, onSelectContainer, isAdmin
                   />
                 </div>
               )}
+              {containerPage?.coverage && (
+                <ProjectCoveragePanel
+                  coverage={containerPage.coverage}
+                  retained={containersError !== null || containerPage.freshness.stale || !containerPage.freshness.complete}
+                  onSelect={(name) => {
+                    setProject(name);
+                    setSearch('');
+                    setQuery('');
+                    setFilter('all');
+                    setPage(0);
+                  }}
+                />
+              )}
+              {project !== undefined && (
+                <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+                  <span className="break-all font-medium">{project || 'Standalone containers'}</span>
+                  <Button size="sm" variant="outline" onClick={() => { setProject(undefined); setPage(0); }}>
+                    Clear project
+                  </Button>
+                </div>
+              )}
               <div className="mb-4 flex flex-wrap gap-2" aria-label="Container filters">
                 {containerFilters.map((value) => (
                   <Button
@@ -554,7 +579,7 @@ function Inventory({ onUnauthorized, onSelectService, onSelectContainer, isAdmin
               ) : containers === null ? null : containers.length === 0 ? (
                 <p className="text-muted-foreground py-6 text-center text-sm">
                   {page > 0 ? 'This page is empty. Go back to the previous page.'
-                    : filter !== 'all' || search !== '' ? 'No containers match these filters.'
+                    : filter !== 'all' || search !== '' || project !== undefined ? 'No containers match these filters.'
                     : freshness?.reconciled_at ? 'No containers reported by the daemon.'
                     : 'Waiting for the first container inventory.'}
                 </p>
@@ -575,6 +600,10 @@ function Inventory({ onUnauthorized, onSelectService, onSelectContainer, isAdmin
                   </TableHeader>
                   <TableBody>
                     {containers.map((container, index) => {
+                      const sampleIssue = !container.present ? 'Absent'
+                        : container.state !== 'running' ? null
+                        : !container.sampled_at || container.cpu_percent === null || container.mem_bytes === null ? 'No sample'
+                        : runtimeSampleStale(container.sampled_at, Date.now()) ? 'Stale' : null;
                       const mem = memPercent(container);
                       const serviceId = container.service_id ?? '';
                       const projectStart = sort === 'project' &&
@@ -594,10 +623,11 @@ function Inventory({ onUnauthorized, onSelectService, onSelectContainer, isAdmin
                               <button type="button" className="max-w-40 break-all whitespace-normal text-left hover:underline md:max-w-none md:break-normal md:whitespace-nowrap" onClick={() => onSelectContainer(container.id)}>
                                 {container.name}
                               </button>
+                              {sampleIssue && <div className="mt-1"><Badge variant="destructive">{sampleIssue}</Badge></div>}
                               <div className="text-muted-foreground mt-1 space-y-1 font-sans font-normal whitespace-normal md:hidden">
-                                <p className="break-words">{[container.project, container.state].filter(Boolean).join(' · ')}</p>
+                                <p className="break-words">{[container.project, container.present && container.state].filter(Boolean).join(' · ')}</p>
                                 <ManagedBadge container={container} onSelectService={onSelectService} />
-                                {container.mem_bytes !== null && <p>Memory {formatBytes(container.mem_bytes)}</p>}
+                                {container.present && container.mem_bytes !== null && <p>Memory {formatBytes(container.mem_bytes)}</p>}
                               </div>
                             </TableCell>
                             <TableCell className="hidden md:table-cell">
@@ -612,12 +642,12 @@ function Inventory({ onUnauthorized, onSelectService, onSelectContainer, isAdmin
                             </TableCell>
                             <TableCell className="hidden md:table-cell">
                               <div className="space-y-1">
-                                {container.state === 'running' ? (
+                                {!container.present ? null : container.state === 'running' ? (
                                   <Badge variant="default">{container.state}</Badge>
                                 ) : (
                                   <Badge variant="secondary">{container.state}</Badge>
                                 )}
-                                {container.status !== undefined && container.status !== '' && (
+                                {container.present && container.status !== undefined && container.status !== '' && (
                                   <p className="text-muted-foreground max-w-56 text-xs">
                                     {container.status}
                                   </p>
@@ -625,11 +655,11 @@ function Inventory({ onUnauthorized, onSelectService, onSelectContainer, isAdmin
                               </div>
                             </TableCell>
                             <TableCell className="text-right font-mono">
-                              {container.cpu_percent === null ? 'n/a' : `${container.cpu_percent.toFixed(1)}%`}
+                              {!container.present || container.cpu_percent === null ? 'n/a' : `${container.cpu_percent.toFixed(1)}%`}
                             </TableCell>
                             <TableCell className="hidden text-right font-mono md:table-cell">
-                              {container.mem_bytes === null ? 'n/a' : formatBytes(container.mem_bytes)}
-                              {mem !== null && (
+                              {!container.present || container.mem_bytes === null ? 'n/a' : formatBytes(container.mem_bytes)}
+                              {container.present && mem !== null && (
                                 <span className="text-muted-foreground"> ({mem.toFixed(1)}%)</span>
                               )}
                             </TableCell>
@@ -645,7 +675,7 @@ function Inventory({ onUnauthorized, onSelectService, onSelectContainer, isAdmin
                             </TableCell>
                             <TableCell className="text-right">
                               {!container.managed ? (
-                                isAdmin ? (
+                                isAdmin && container.present ? (
                                   <Button size="sm" onClick={(event) => {
                                     promoteTrigger.current = event.currentTarget;
                                     setPromoteTarget(container.name);

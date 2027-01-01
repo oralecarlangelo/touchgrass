@@ -120,23 +120,47 @@ func nextStorageDelay(now time.Time, interval time.Duration) time.Duration {
 }
 
 func (s *System) refreshImages(ctx context.Context) {
-	s.storageMu.RLock()
-	generation := s.imageGeneration
-	s.storageMu.RUnlock()
+	if ctx.Err() != nil {
+		return
+	}
 
 	imagesCtx, cancel := context.WithTimeout(ctx, imageListTimeout)
 	defer cancel()
 
+	s.storageMu.Lock()
+	if active := s.imageRead; active != nil {
+		s.storageMu.Unlock()
+
+		select {
+		case <-active:
+		case <-imagesCtx.Done():
+		}
+
+		return
+	}
+
+	done := make(chan struct{})
+	s.imageRead = done
+	s.storageMu.Unlock()
+
 	images, err := s.collectImages(imagesCtx)
+	s.publishImages(done, images, err, true)
+}
+
+func (s *System) publishImages(done chan struct{}, images []model.ImageView, err error, full bool) {
+	defer close(done)
+
 	observedAt := time.Now().UTC()
 
 	s.storageMu.Lock()
 	defer s.storageMu.Unlock()
 
-	// A delete completed while Docker was listing. Discard the older snapshot.
-	if generation != s.imageGeneration {
+	// An edit invalidates a running list, even if the new list finishes first.
+	if done != s.imageRead {
 		return
 	}
+
+	s.imageRead = nil
 
 	if err != nil {
 		s.logger.Warn("image cache refresh degraded", "error", err)
@@ -144,6 +168,17 @@ func (s *System) refreshImages(ctx context.Context) {
 		s.imagesFreshness.LastErrorCategory = storageCollectionFailed
 
 		return
+	}
+
+	// Any queued edit predates this successful list. A failed list leaves
+	// the signal available for the storage worker to retry.
+	select {
+	case <-s.imageRefresh:
+	default:
+	}
+
+	if full {
+		s.imageFullAt = observedAt
 	}
 
 	s.images = images
@@ -157,6 +192,9 @@ func (s *System) refreshStorage(ctx context.Context) {
 	defer s.storageRefreshMu.Unlock()
 
 	observedAt := time.Now().UTC()
+	if s.refreshSharedStorage(ctx, observedAt) {
+		return
+	}
 
 	s.refreshImages(ctx)
 

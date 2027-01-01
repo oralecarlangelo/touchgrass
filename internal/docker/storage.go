@@ -170,12 +170,22 @@ func (c *Client) collectStorageParts(ctx context.Context, api diskUsageAPI, limi
 		}
 	}
 
+	inventory, shared := api.(*inventoryStorage)
 	for i, part := range storageParts {
-		waitStorageGap(ctx, remainingStorageBudget(storageParts[i:], limit))
+		// A shared inventory replaces the preceding list, so the first
+		// accounting call can start immediately. Keep all later gaps.
+		share := shared && part.object == types.ImageObject
+		if !share {
+			waitStorageGap(ctx, remainingStorageBudget(storageParts[i:], limit))
+		}
 
 		started := time.Now()
 
 		usage, err := c.queryStoragePart(ctx, api, part, limit, beforeVolume)
+		if share {
+			inventory.observe(usage, err)
+		}
+
 		if err != nil {
 			failures = append(failures, StoragePartError{Part: part.name, Duration: time.Since(started), Err: err})
 			missing = append(missing, part.name)

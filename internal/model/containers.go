@@ -84,6 +84,7 @@ type InventoryBatch struct {
 
 // ContainerQuery bounds and filters lifecycle inventory reads.
 type ContainerQuery struct {
+	Project           *string // nil for all projects, empty for containers outside Compose.
 	Classification    ContainerClassification
 	State             string
 	ServiceID         string
@@ -112,4 +113,16 @@ type InventoryPosture struct {
 	Critical int `json:"critical"`
 	Unknown  int `json:"unknown"`
 	Stopped  int `json:"stopped"`
+}
+
+// ProjectCoverage separates observation of current identities from management.
+// Only running, present containers contribute to the three sample counts.
+type ProjectCoverage struct {
+	Project string `json:"project"`
+	Recent  int    `json:"recent"`
+	Stale   int    `json:"stale"`
+	Missing int    `json:"missing"`
+	Stopped int    `json:"stopped"`
+	Absent  int    `json:"absent"`
+	Managed int    `json:"managed"`
 }

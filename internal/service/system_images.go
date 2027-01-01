@@ -413,16 +413,25 @@ func inUseMessage(names []string) string {
 // slow to list images. The storage worker reconciles shared layers and tags.
 func (s *System) forgetImage(id string) {
 	s.storageMu.Lock()
+	s.images = slices.DeleteFunc(s.images, func(img model.ImageView) bool { return img.ID == id })
+	s.invalidateImagesLocked(true)
+	s.storageMu.Unlock()
+}
+
+// Invalidate the in-flight read before queuing reconciliation. The previous
+// caller still closes its completion channel, but can no longer publish.
+func (s *System) invalidateImagesLocked(queue bool) {
 	s.imageGeneration++
 	s.storage.Cleanup = nil
-	s.images = slices.DeleteFunc(s.images, func(img model.ImageView) bool { return img.ID == id })
+	s.imageRead = nil
 	s.imagesFreshness.Stale = true
 	s.imagesFreshness.LastErrorCategory = "refresh_pending"
-	s.storageMu.Unlock()
 
-	select {
-	case s.imageRefresh <- struct{}{}:
-	default:
+	if queue {
+		select {
+		case s.imageRefresh <- struct{}{}:
+		default:
+		}
 	}
 }
 
@@ -437,12 +446,8 @@ func (s *System) afterImageChange(ctx context.Context) {
 // storage scan that already sampled the old images must not reinstate its preview.
 func (s *System) invalidateImages() {
 	s.storageMu.Lock()
-	defer s.storageMu.Unlock()
-
-	s.imageGeneration++
-	s.storage.Cleanup = nil
-	s.imagesFreshness.Stale = true
-	s.imagesFreshness.LastErrorCategory = "refresh_pending"
+	s.invalidateImagesLocked(false)
+	s.storageMu.Unlock()
 }
 
 // cachedImage returns the cached view of id, or a bare one if the

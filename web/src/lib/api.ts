@@ -1656,7 +1656,23 @@ export interface ContainerFreshness {
   observed_count: number;
 }
 
+export interface ProjectCoverage {
+  project: string;
+  recent: number;
+  stale: number;
+  missing: number;
+  stopped: number;
+  absent: number;
+  managed: number;
+}
+
+export interface FleetCoverage {
+  as_of: string;
+  projects: ProjectCoverage[];
+}
+
 export interface FleetContainersResponse {
+  coverage?: FleetCoverage;
   containers: FleetContainer[];
   freshness: ContainerFreshness;
 }
@@ -1674,17 +1690,19 @@ export async function fetchFleetContainerSummary(signal?: AbortSignal): Promise<
 }
 
 export async function fetchFleetContainerPage(
-  query: { offset: number; limit: number; sort: string; filter: string; search: string },
+  query: { offset: number; limit: number; sort: string; filter: string; search: string; project?: string },
   signal: AbortSignal,
 ): Promise<FleetContainersResponse> {
   const params = new URLSearchParams({
     limit: String(query.limit), offset: String(query.offset), sort: query.sort,
   });
+  params.set('coverage', 'projects');
+  if (query.project !== undefined) params.set('project', query.project);
   if (query.filter !== 'all') params.set('filter', query.filter);
   if (query.search !== '') params.set('q', query.search);
   const body = await request<FleetContainersResponse>(`/api/system/containers?${params}`, { signal });
   if (!body.freshness) throw new Error('Container inventory response did not include freshness metadata');
-  return { containers: body.containers ?? [], freshness: body.freshness };
+  return { containers: body.containers ?? [], freshness: body.freshness, coverage: body.coverage };
 }
 
 export interface SafeContainerInspection {

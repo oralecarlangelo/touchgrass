@@ -53,9 +53,15 @@ type collectorFreshness struct {
 	ObservedCount     int        `json:"observed_count"`
 }
 
+type projectCoverageResponse struct {
+	AsOf     time.Time               `json:"as_of"`
+	Projects []model.ProjectCoverage `json:"projects"`
+}
+
 type containerListResponse struct {
-	Containers []containerListItem `json:"containers"`
-	Freshness  collectorFreshness  `json:"freshness"`
+	Coverage   *projectCoverageResponse `json:"coverage,omitempty"`
+	Containers []containerListItem      `json:"containers"`
+	Freshness  collectorFreshness       `json:"freshness"`
 }
 
 type containerSummaryResponse struct {
@@ -141,7 +147,8 @@ func (s *Server) handleContainers(w nethttp.ResponseWriter, r *nethttp.Request) 
 	// Databases upgraded before the first reconciliation can still expose their
 	// legacy samples. Once a reconciliation timestamp exists, inventory is the
 	// sole authority, including an intentionally empty daemon.
-	useLegacyInventory := query.Search == "" && query.Filter == "" && query.Sort != "cpu" && query.Sort != "project"
+	useLegacyInventory := query.Project == nil && query.Search == "" && query.Filter == "" &&
+		query.Sort != "cpu" && query.Sort != "project"
 	if len(items) == 0 && summary.ReconciledAt == nil && s.sampler != nil && useLegacyInventory {
 		legacy, legacyErr := s.sampler.FleetContainers(r.Context())
 		if legacyErr != nil {
@@ -153,10 +160,22 @@ func (s *Server) handleContainers(w nethttp.ResponseWriter, r *nethttp.Request) 
 		}
 	}
 
-	writeJSON(w, s.logger, nethttp.StatusOK, containerListResponse{
-		Containers: items,
-		Freshness:  containerFreshness(summary),
-	})
+	response := containerListResponse{Containers: items, Freshness: containerFreshness(summary)}
+
+	if r.URL.Query().Get("coverage") == "projects" {
+		now := time.Now().UTC()
+
+		projects, err := s.fleetInventory.ProjectCoverage(r.Context(), now)
+		if err != nil {
+			writeServiceError(w, s.logger, err, "failed to load project coverage")
+
+			return
+		}
+
+		response.Coverage = &projectCoverageResponse{AsOf: now, Projects: projects}
+	}
+
+	writeJSON(w, s.logger, nethttp.StatusOK, response)
 }
 
 func (s *Server) handleContainerSummary(w nethttp.ResponseWriter, r *nethttp.Request) {
@@ -249,6 +268,11 @@ func parseContainerQuery(w nethttp.ResponseWriter, s *Server, r *nethttp.Request
 		State: r.URL.Query().Get("state"), ServiceID: r.URL.Query().Get("service_id"),
 		Sort: r.URL.Query().Get("sort"), Search: search, Filter: filter,
 	}
+	if r.URL.Query().Has("project") {
+		project := r.URL.Query().Get("project")
+		query.Project = &project
+	}
+
 	if classification := r.URL.Query().Get("classification"); classification != "" {
 		query.Classification = model.ContainerClassification(classification)
 		switch query.Classification {

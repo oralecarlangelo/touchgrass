@@ -193,6 +193,12 @@ func (s *ContainerStore) List(ctx context.Context, query model.ContainerQuery) (
 		args = append(args, query.ServiceID)
 	}
 
+	if query.Project != nil {
+		statement += " AND compose_project = ?"
+
+		args = append(args, *query.Project)
+	}
+
 	if query.Search != "" {
 		statement += ` AND (instr(lower(name), ?) > 0 OR instr(lower(compose_project), ?) > 0
 			OR instr(lower(container_id), ?) > 0)`
@@ -299,6 +305,50 @@ func (s *ContainerStore) ListClassificationCandidates(ctx context.Context) ([]mo
 		return nil, fmt.Errorf("iterating classification candidates: %w", err)
 	}
 	return instances, nil
+}
+
+// ProjectCoverage counts all current identities before list filters and pagination.
+// The empty Compose label is a distinct group. Do not load inspection payloads.
+func (s *ContainerStore) ProjectCoverage(ctx context.Context, since, now time.Time) ([]model.ProjectCoverage, error) {
+	const query = `WITH coverage AS (
+		SELECT compose_project, present, classification,
+			CASE
+				WHEN present = 0 THEN 'absent'
+				WHEN state <> 'running' THEN 'stopped'
+				WHEN cpu_percent IS NULL OR mem_bytes IS NULL OR julianday(metrics_sampled_at) IS NULL
+					OR julianday(metrics_sampled_at) > julianday(?) THEN 'missing'
+				WHEN julianday(metrics_sampled_at) < julianday(?) THEN 'stale'
+				ELSE 'recent'
+			END AS sample
+		FROM container_instances WHERE current = 1
+	)
+	SELECT compose_project, sum(sample = 'recent'), sum(sample = 'stale'), sum(sample = 'missing'),
+		sum(sample = 'stopped'), sum(sample = 'absent'), sum(present = 1 AND classification = 'managed')
+	FROM coverage GROUP BY compose_project ORDER BY compose_project = '', compose_project`
+
+	rows, err := s.db.read.QueryContext(ctx, query, formatTime(now), formatTime(since))
+	if err != nil {
+		return nil, fmt.Errorf("loading project coverage: %w", err)
+	}
+
+	defer func() { _ = rows.Close() }()
+
+	projects := []model.ProjectCoverage{}
+
+	for rows.Next() {
+		var p model.ProjectCoverage
+		if err := rows.Scan(&p.Project, &p.Recent, &p.Stale, &p.Missing, &p.Stopped, &p.Absent, &p.Managed); err != nil {
+			return nil, fmt.Errorf("scanning project coverage: %w", err)
+		}
+
+		projects = append(projects, p)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterating project coverage: %w", err)
+	}
+
+	return projects, nil
 }
 
 // Summary returns collector freshness and current/present totals.
@@ -478,9 +528,9 @@ func containerOrder(sort string) (string, error) {
 func containerFilter(filter string) string {
 	switch filter {
 	case "running":
-		return " AND state = 'running'"
+		return " AND present = 1 AND state = 'running'"
 	case "stopped":
-		return " AND state <> 'running'"
+		return " AND present = 1 AND state <> 'running'"
 	case "unknown":
 		return " AND classification = 'unknown'"
 	case "risky":

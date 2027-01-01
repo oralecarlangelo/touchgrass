@@ -2,7 +2,7 @@
 
 Every container on the daemon is inventoried — running, paused, exited,
 created, restarting, or dead — whether Touch Grass manages it or not. The
-authoritative inventory reconciles every 30 seconds and also wakes after
+authoritative inventory reconciles every two minutes by default and also wakes after
 Docker lifecycle events. A separate metrics sampler reads `docker stats`
 for running containers plus host CPU, memory, disk, and load. Metrics keep
 seven days by default (`TOUCHGRASS_RETENTION_METRICS`); stopped containers
@@ -39,6 +39,18 @@ Host stat cards and the busiest containers sit above the fleet table.
 Search by name, Compose project, or ID. The table loads one page at a time
 and can group containers by Compose project. Expand **Host history** to
 review the CPU, memory, and load charts.
+
+Expand **Project coverage** for all local Compose projects and standalone
+containers across every page. Select a project to filter the container list by
+exact name. The summary stays fleet-wide while you search. Sample counts cover
+running containers with CPU and memory measured within 90 seconds of the
+displayed check. Older readings are stale. Containers without a usable reading,
+stopped containers and absent expected containers appear separately. A stale
+or incomplete inventory shows the last known counts.
+
+Management is separate from sampling. Viewing a project does not enable log
+collection, alerts or deployment access. Remote machine reports and host
+services are outside the local Docker inventory.
 
 Open a container for its image, normalized security posture, baseline,
 and current findings. Live metrics are shown for containers with a sample.

@@ -4,9 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"time"
 
 	"github.com/docker/docker/api/types/container"
+	"github.com/docker/docker/client"
+
+	"github.com/oralecarlangelo/touchgrass/internal/procstats"
 )
 
 // Stats is one container's resource snapshot.
@@ -21,9 +25,30 @@ type Stats struct {
 
 // Stats collects a one-shot resource snapshot for id.
 func (c *Client) Stats(ctx context.Context, id string, includeDisk bool) (Stats, error) {
-	return guardedCall(ctx, c.guard, defaultDockerCallTimeout,
+	ctx, cancel := context.WithTimeout(ctx, defaultDockerCallTimeout)
+	defer cancel()
+
+	// Never occupy one of the shared daemon permits while sampling local files.
+	var usage procstats.ContainerUsage
+
+	if os.Getenv("TOUCHGRASS_DOCKER_LOCAL_STATS") == "1" &&
+		c.cli.DaemonHost() == client.DefaultDockerHost && !c.guard.isOpen() {
+		if local, ok := procstats.ReadContainerUsage(ctx, id); ok {
+			usage = local
+		}
+	}
+
+	if ctx.Err() != nil {
+		return Stats{}, ctx.Err()
+	}
+
+	return c.snapshot(ctx, id, includeDisk, usage)
+}
+
+func (c *Client) snapshot(ctx context.Context, id string, includeDisk bool, usage procstats.ContainerUsage) (Stats, error) {
+	return guardedCall(ctx, c.guard, 0,
 		func(callCtx context.Context) (Stats, error) {
-			stats, err := c.statsJSON(callCtx, id)
+			stats, err := c.counters(callCtx, id, usage)
 			if err != nil {
 				return Stats{}, err
 			}
@@ -53,6 +78,29 @@ func (c *Client) Stats(ctx context.Context, id string, includeDisk bool) (Stats,
 				StartedAt:  startedAt(info),
 			}, nil
 		})
+}
+
+func (c *Client) counters(ctx context.Context, id string, usage procstats.ContainerUsage) (statsSample, error) {
+	if usage.Generation == "" {
+		return c.statsJSON(ctx, id)
+	}
+
+	// An id survives container restarts. Never use a sample taken before a
+	// replacement while waiting for the daemon permit.
+	if current, err := procstats.Generation(id); err != nil || current != usage.Generation {
+		return c.statsJSON(ctx, id)
+	}
+
+	var stats statsSample
+
+	stats.CPUStats.CPUUsage.TotalUsage = usage.CPUUsec
+	stats.CPUStats.SystemUsage = usage.SystemUsec
+	stats.CPUStats.OnlineCPUs = usage.OnlineCPUs
+	stats.MemoryStats.Usage = usage.Memory
+	stats.MemoryStats.Limit = usage.Limit
+	stats.MemoryStats.Stats.InactiveFile = usage.InactiveFile
+
+	return stats, nil
 }
 
 // statsSample projects only the counters used by the sampler. In particular,

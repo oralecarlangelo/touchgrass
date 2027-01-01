@@ -10,6 +10,8 @@ import (
 
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/client"
+
+	"github.com/oralecarlangelo/touchgrass/internal/procstats"
 )
 
 func TestStatsRequestsDiskOnlyForManagedContainers(t *testing.T) {
@@ -276,5 +278,22 @@ func BenchmarkDecodeStats(b *testing.B) {
 		if cpuPercent(sample) != 40 || memUsage(sample) != 123 || sample.MemoryStats.Limit != 1024 {
 			b.Fatal("incorrect stats")
 		}
+	}
+}
+
+func TestReplacedGenerationFallsBackToDocker(t *testing.T) {
+	t.Parallel()
+
+	c := statsClient(t, true, `{"RestartCount":3,"SizeRw":79}`)
+	stale := procstats.ContainerUsage{Generation: "replaced", Memory: 500}
+
+	got, err := c.snapshot(t.Context(), "example", true, stale)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := Stats{CPUPercent: 40, MemBytes: 123, MemLimit: 1024, DiskBytes: 79, Restarts: 3}
+	if got != want {
+		t.Fatalf("unexpected daemon fallback: %+v", got)
 	}
 }

@@ -237,6 +237,23 @@ func (s *LogStore) TrimBeyondCap(
 	serviceID string,
 	maximum int,
 ) (int64, error) {
+	// Polls check every service even when idle. Two independent seeks on
+	// (service_id, id) bound the row count without walking up to maximum
+	// index entries. Gaps can only inflate the bound, so a wide span still
+	// needs the exact boundary lookup below.
+	const fitsQuery = `SELECT COALESCE(
+		(SELECT MAX(id) FROM log_lines WHERE service_id = ?1) -
+		(SELECT MIN(id) FROM log_lines WHERE service_id = ?1) < ?2, 1)`
+
+	var fits bool
+	if err := s.db.read.QueryRowContext(ctx, fitsQuery, serviceID, maximum).Scan(&fits); err != nil {
+		return 0, fmt.Errorf("checking log line cap: %w", err)
+	}
+
+	if fits {
+		return 0, nil
+	}
+
 	return s.db.trimBeyondCap(ctx, ageTrim{table: tableLogLines, what: "log lines beyond cap"}, serviceID, maximum)
 }
 

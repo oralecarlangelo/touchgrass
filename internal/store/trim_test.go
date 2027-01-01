@@ -157,6 +157,39 @@ func TestLogStoreTrimBeyondCapInChunks(t *testing.T) {
 	}
 }
 
+func TestLogCapWithInterleavedServices(t *testing.T) {
+	t.Parallel()
+
+	db := openGenericTestDB(t)
+	logs := NewLogStore(db)
+
+	const service = testfixture.GenericGranted
+
+	check := func(maximum int, want int64) {
+		t.Helper()
+
+		got, err := logs.TrimBeyondCap(t.Context(), service, maximum)
+		if err != nil || got != want {
+			t.Fatalf("TrimBeyondCap(%d) = (%d, %v), want (%d, nil)", maximum, got, err, want)
+		}
+	}
+
+	check(2, 0)
+
+	base := time.Now()
+	seedLogLines(t, db, service, 1, base)
+	seedLogLines(t, db, testfixture.GenericOther, 10, base)
+	seedLogLines(t, db, service, 1, base.Add(time.Second))
+	check(2, 0) // Wide ID span, exactly two lines.
+	seedLogLines(t, db, service, 1, base.Add(2*time.Second))
+	check(2, 1)
+	check(-1, 2)
+
+	if got := countRows(t, db, "log_lines", "service_id = ?", testfixture.GenericOther); got != 10 {
+		t.Fatalf("other service has %d rows, want 10", got)
+	}
+}
+
 func TestOccurrenceStoreTrimBeyondCapKeepsOtherServices(t *testing.T) {
 	t.Parallel()
 

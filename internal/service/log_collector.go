@@ -399,10 +399,17 @@ func (c *LogCollector) flush(ctx context.Context, batch []model.LogLine) error {
 	return nil
 }
 
+// tailSpan points to the first owner's rows in this cycle's unsorted batch.
+// Indexes stay valid across appends without retaining another copy of the logs.
+type tailSpan struct {
+	start, end         int
+	drops, truncations int64
+}
+
 // tailAccum carries one collection cycle's batch and id sets.
 type tailAccum struct {
 	batch   []model.LogLine
-	seen    map[string]bool
+	seen    map[string]tailSpan
 	touched map[string]bool
 	pending map[string]logCursor
 }
@@ -416,7 +423,7 @@ func (c *LogCollector) tailManaged(
 ) ([]model.LogLine, map[string]bool, map[string]logCursor, error) {
 	accum := tailAccum{
 		batch:   []model.LogLine{},
-		seen:    make(map[string]bool, len(containers)),
+		seen:    make(map[string]tailSpan, len(containers)),
 		touched: map[string]bool{},
 		pending: make(map[string]logCursor, len(containers)),
 	}
@@ -428,7 +435,7 @@ func (c *LogCollector) tailManaged(
 	}
 
 	for id := range c.cursors {
-		if !accum.seen[id] {
+		if _, ok := accum.seen[id]; !ok {
 			delete(c.cursors, id)
 		}
 	}
@@ -458,11 +465,33 @@ func (c *LogCollector) tailService(
 			continue
 		}
 
-		accum.seen[container.ID] = true
 		accum.touched[def.ID] = true
-		var cursor logCursor
-		accum.batch, cursor = c.tailOne(ctx, def.ID, container, accum.batch)
-		accum.pending[container.ID] = cursor
+
+		span, seen := accum.seen[container.ID]
+		if !seen {
+			span = c.tailOne(
+				ctx,
+				def.ID,
+				container,
+				accum,
+			)
+			accum.seen[container.ID] = span
+		} else {
+			// Every matching definition gets the same container snapshot and
+			// cursor, even when lines arrive while the collector is running.
+			for _, line := range accum.batch[span.start:span.end] {
+				line.ServiceID = def.ID
+				accum.batch = append(accum.batch, line)
+			}
+		}
+
+		if span.drops > 0 {
+			c.addDrops(ctx, def.ID, span.drops)
+		}
+
+		if span.truncations > 0 {
+			c.addTruncations(ctx, def.ID, span.truncations)
+		}
 	}
 
 	return nil
@@ -484,37 +513,42 @@ func (c *LogCollector) tailOne(
 	ctx context.Context,
 	serviceID string,
 	container docker.Container,
-	batch []model.LogLine,
-) ([]model.LogLine, logCursor) {
+	accum *tailAccum,
+) tailSpan {
 	cursor := c.loadLogCursor(ctx, container.ID)
+	accum.pending[container.ID] = cursor
 
 	lines, err := c.docker.Logs(ctx, container.ID, cursor.since, maxLinesPerPoll)
 	if err != nil {
 		c.logger.Warn("container log tail failed", "container", container.Name, "error", err)
 
-		return batch, cursor
+		return tailSpan{}
 	}
 
+	span := tailSpan{start: len(accum.batch)}
 	keep := newTailKeep(cursor, serviceID, container.Name, time.Now())
 
 	for i, line := range lines {
 		if i >= maxLinesPerPoll {
-			c.addDrops(ctx, serviceID, int64(len(lines)-i))
+			span.drops = int64(len(lines) - i)
 			c.logger.Warn("log backpressure drop", "container", container.Name,
 				"rows", len(lines)-i)
 
 			break
 		}
 
-		batch = keep.line(batch, line)
+		accum.batch = keep.line(accum.batch, line)
 	}
 
 	if keep.truncated > 0 {
-		c.addTruncations(ctx, serviceID, keep.truncated)
+		span.truncations = keep.truncated
 		c.logger.Info("log lines truncated", "container", container.Name, "rows", keep.truncated)
 	}
 
-	return batch, keep.advanced()
+	span.end = len(accum.batch)
+	accum.pending[container.ID] = keep.advanced()
+
+	return span
 }
 
 // tailKeep filters one poll's lines to the new ones, tracking the max

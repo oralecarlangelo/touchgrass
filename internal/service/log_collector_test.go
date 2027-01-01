@@ -24,6 +24,7 @@ func (failingLogCursorStore) Upsert(context.Context, model.CollectorCursor) erro
 
 // fakeLogLister emulates daemon log tailing over scripted lines.
 type fakeLogLister struct {
+	logCalls   int
 	containers []docker.Container
 	lines      map[string][]docker.LogLine
 	inclusive  bool
@@ -40,6 +41,7 @@ func (f *fakeLogLister) Logs(
 	containerID, since string,
 	tail int,
 ) ([]docker.LogLine, error) {
+	f.logCalls++
 	if f.logsErr != nil {
 		return nil, f.logsErr
 	}
@@ -785,5 +787,49 @@ func TestLogContextClamps(t *testing.T) {
 
 	if len(got.Before) != 0 || len(got.After) != 1 {
 		t.Errorf("Context() = %d before %d after, want 0/1 clamped", len(got.Before), len(got.After))
+	}
+}
+
+func TestTailManagedSharesOneSnapshotPerContainer(t *testing.T) {
+	t.Parallel()
+
+	const project = "shared-app"
+
+	container := docker.Container{
+		ID: "worker-42", Name: "tasks",
+		Labels: map[string]string{docker.LabelComposeProject: project, docker.LabelComposeService: "tasks"},
+	}
+	defs := []model.Service{
+		{ID: "first", ComposeProject: project, Strategy: model.StrategyRecreate, Config: []byte(`{"service":"tasks"}`)},
+		{ID: "second", ComposeProject: project, Strategy: model.StrategyRecreate, Config: []byte(`{"service":"tasks"}`)},
+		{ID: "unmatched", ComposeProject: "elsewhere", Strategy: model.StrategyRecreate, Config: []byte(`{"service":"tasks"}`)},
+	}
+	lister := &fakeLogLister{
+		inclusive: true,
+		lines:     map[string][]docker.LogLine{container.ID: scriptLines(time.Unix(1, 0), 1)},
+	}
+	collector := NewLogCollector(LogCollectorConfig{Docker: lister, Logger: slog.New(slog.DiscardHandler)})
+
+	for cycle := 1; cycle <= 2; cycle++ {
+		batch, touched, pending, err := collector.tailManaged(t.Context(), defs, []docker.Container{container})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if lister.logCalls != cycle {
+			t.Fatalf("Docker Logs calls = %d, want %d", lister.logCalls, cycle)
+		}
+
+		if len(batch) != 2 || batch[0].ServiceID != "first" || batch[1].ServiceID != "second" || len(touched) != 2 {
+			t.Fatalf("unexpected ownership: batch=%+v touched=%v", batch, touched)
+		}
+
+		if pending[container.ID].boundary != int64(cycle) || !batch[0].Ts.Equal(batch[1].Ts) {
+			t.Fatalf("unexpected shared cursor: %+v", pending)
+		}
+
+		collector.cursors = pending
+
+		lister.lines[container.ID] = append(lister.lines[container.ID], lister.lines[container.ID][0])
 	}
 }

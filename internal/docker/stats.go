@@ -55,28 +55,43 @@ func (c *Client) Stats(ctx context.Context, id string, includeDisk bool) (Stats,
 		})
 }
 
+// statsSample projects only the counters used by the sampler. In particular,
+// avoid allocating maps for every network interface and cgroup memory counter.
+type statsSample struct {
+	CPUStats    container.CPUStats `json:"cpu_stats"`
+	PreCPUStats container.CPUStats `json:"precpu_stats"`
+	MemoryStats struct {
+		Usage uint64 `json:"usage"`
+		Limit uint64 `json:"limit"`
+		Stats struct {
+			InactiveFile      uint64 `json:"inactive_file"`
+			TotalInactiveFile uint64 `json:"total_inactive_file"`
+		} `json:"stats"`
+	} `json:"memory_stats"`
+}
+
 // statsJSON fetches one stats snapshot without streaming.
-func (c *Client) statsJSON(ctx context.Context, id string) (container.StatsResponse, error) {
+func (c *Client) statsJSON(ctx context.Context, id string) (statsSample, error) {
 	resp, err := c.cli.ContainerStats(ctx, id, false)
 	if err != nil {
-		return container.StatsResponse{}, fmt.Errorf("reading stats for %s: %w", shortID(id), err)
+		return statsSample{}, fmt.Errorf("reading stats for %s: %w", shortID(id), err)
 	}
 
 	defer func() {
 		_ = resp.Body.Close()
 	}()
 
-	var stats container.StatsResponse
+	var stats statsSample
 
 	if err := json.NewDecoder(resp.Body).Decode(&stats); err != nil {
-		return container.StatsResponse{}, fmt.Errorf("decoding stats for %s: %w", shortID(id), err)
+		return statsSample{}, fmt.Errorf("decoding stats for %s: %w", shortID(id), err)
 	}
 
 	return stats, nil
 }
 
 // cpuPercent replicates docker stats CPU% from one snapshot with its predecessor.
-func cpuPercent(stats container.StatsResponse) float64 {
+func cpuPercent(stats statsSample) float64 {
 	cpuDelta := float64(stats.CPUStats.CPUUsage.TotalUsage - stats.PreCPUStats.CPUUsage.TotalUsage)
 	systemDelta := float64(stats.CPUStats.SystemUsage - stats.PreCPUStats.SystemUsage)
 
@@ -99,12 +114,12 @@ func cpuPercent(stats container.StatsResponse) float64 {
 // memUsage replicates docker stats MEM USAGE: raw usage minus inactive
 // file cache (cgroup v2 `inactive_file`, cgroup v1
 // `total_inactive_file`), clamped at zero.
-func memUsage(stats container.StatsResponse) uint64 {
+func memUsage(stats statsSample) uint64 {
 	usage := stats.MemoryStats.Usage
-	cache := stats.MemoryStats.Stats["inactive_file"]
+	cache := stats.MemoryStats.Stats.InactiveFile
 
 	if cache == 0 {
-		cache = stats.MemoryStats.Stats["total_inactive_file"]
+		cache = stats.MemoryStats.Stats.TotalInactiveFile
 	}
 
 	if cache >= usage {

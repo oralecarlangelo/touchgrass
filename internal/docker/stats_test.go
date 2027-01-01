@@ -1,6 +1,7 @@
 package docker
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -34,6 +35,9 @@ func TestStatsRequestsDiskOnlyForManagedContainers(t *testing.T) {
 				t.Fatalf("Stats error = %v", err)
 			}
 
+			if !tc.wantError && (got.CPUPercent != 40 || got.MemLimit != 1024) {
+				t.Errorf("unexpected cpu or memory limit: %+v", got)
+			}
 			if !tc.wantError && (got.MemBytes != 123 || got.Restarts != 3 || got.DiskBytes != tc.wantDisk) {
 				t.Errorf("unexpected stats: %+v", got)
 			}
@@ -47,7 +51,7 @@ func statsClient(t *testing.T, disk bool, response string) *Client {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 
-		body := `{"memory_stats":{"usage":123}}`
+		body := statsPayload
 
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/containers/example/stats"):
@@ -92,7 +96,7 @@ func statsClient(t *testing.T, disk bool, response string) *Client {
 func TestCPUPercent(t *testing.T) {
 	t.Parallel()
 
-	base := container.StatsResponse{}
+	base := statsSample{}
 	base.CPUStats.CPUUsage.TotalUsage = 200
 	base.PreCPUStats.CPUUsage.TotalUsage = 100
 	base.CPUStats.SystemUsage = 2000
@@ -101,24 +105,24 @@ func TestCPUPercent(t *testing.T) {
 
 	tests := []struct {
 		name     string
-		mutate   func(*container.StatsResponse)
+		mutate   func(*statsSample)
 		expected float64
 	}{
 		{
 			name:     "standard four cpu",
-			mutate:   func(*container.StatsResponse) {},
+			mutate:   func(*statsSample) {},
 			expected: 40,
 		},
 		{
 			name: "zero system delta",
-			mutate: func(s *container.StatsResponse) {
+			mutate: func(s *statsSample) {
 				s.CPUStats.SystemUsage = s.PreCPUStats.SystemUsage
 			},
 			expected: 0,
 		},
 		{
 			name: "percpu fallback",
-			mutate: func(s *container.StatsResponse) {
+			mutate: func(s *statsSample) {
 				s.CPUStats.OnlineCPUs = 0
 				s.CPUStats.CPUUsage.PercpuUsage = []uint64{1, 1}
 			},
@@ -181,10 +185,11 @@ func TestMemUsage(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			var stats container.StatsResponse
+			var stats statsSample
 
 			stats.MemoryStats.Usage = tt.usage
-			stats.MemoryStats.Stats = tt.stats
+			stats.MemoryStats.Stats.InactiveFile = tt.stats["inactive_file"]
+			stats.MemoryStats.Stats.TotalInactiveFile = tt.stats["total_inactive_file"]
 
 			if got := memUsage(stats); got != tt.expected {
 				t.Errorf("memUsage() = %v, want %v", got, tt.expected)
@@ -242,5 +247,34 @@ func TestShortID(t *testing.T) {
 
 	if got := shortID("abc"); got != "abc" {
 		t.Errorf("shortID() = %q, want abc", got)
+	}
+}
+
+const statsPayload = `{
+  "id":"sample","name":"demo",
+  "cpu_stats":{"cpu_usage":{"total_usage":200},"system_cpu_usage":2000,"online_cpus":4},
+  "precpu_stats":{"cpu_usage":{"total_usage":100},"system_cpu_usage":1000},
+  "networks":{"eth0":{"rx_bytes":8841,"tx_bytes":1234}},
+  "blkio_stats":{"io_service_bytes_recursive":[{"major":1,"minor":0,"op":"read","value":2048}]},
+  "memory_stats":{"usage":150,"limit":1024,"stats":{
+    "active_anon":1000,"inactive_anon":20,"file":501,"anon":45,"shmem":3,
+    "file_mapped":0,"file_dirty":1,"file_writeback":1,"inactive_file":27,
+    "active_file":22,"pgfault":123,"pgmajfault":1,"pgrefill":8,"pgscan":0,
+    "kernel_stack":8,"pagetables":22,"sock":34,"slab_reclaimable":15,"slab_unreclaimable":13
+  }}
+}`
+
+func BenchmarkDecodeStats(b *testing.B) {
+	b.ReportAllocs()
+
+	for b.Loop() {
+		var sample statsSample
+		if err := json.NewDecoder(strings.NewReader(statsPayload)).Decode(&sample); err != nil {
+			b.Fatal(err)
+		}
+
+		if cpuPercent(sample) != 40 || memUsage(sample) != 123 || sample.MemoryStats.Limit != 1024 {
+			b.Fatal("incorrect stats")
+		}
 	}
 }

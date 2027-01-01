@@ -2,13 +2,43 @@
 
 Operations → Storage (`#/images`, preserving existing links) combines host filesystem capacity, Docker storage accounting, the image inventory and an optional S3-compatible bucket manager. The dashboard disk label opens this view.
 
+## Capacity and deploys
+
+The free-space chart uses the latest host reading in each UTC hour for up to seven days. The growth estimate needs at least three readings spanning 24 hours. Time to the limit assumes the same average daily growth continues. It disappears when space stops declining, data becomes stale or free space falls below the limit. The host sampler works even when Docker polling is disabled.
+
+| Status | Trigger |
+| --- | --- |
+| Low headroom | Free space below the larger of 22 GiB and 12%, or projected to reach the floor within 72 hours |
+| Below limit | Free space below the larger of 15 GiB and 10% |
+| Unknown | Missing or stale host data |
+
+The first warning and escalation to blocked generate in-app notifications. Recovery resets the alert. The dashboard reports readiness even with enforcement off. A warning alone allows deployment.
+
+Set `TOUCHGRASS_DEPLOY_GUARD=true` and restart to enforce admission for new Touchgrass cutovers and recreate runs. The controller rechecks disk space at launch and rejects a request with HTTP 409 if the host is below the limit, CPU is at least 95%, memory has less than 10% free, required readings are unavailable, or a run is already in progress. Emergency rollbacks can run unless the same service is busy. The lock covers one controller. Keep separate checks for external runners, other controllers and any build paths on different filesystems. Set the flag back to false and restart to return to advisory mode.
+
+## SQLite snapshots
+
+If a backup takes longer than two maintenance intervals, health checks look for recent writes to the scheduled file. A stalled or failed copy still reports a failure. A progressing backup has at most 45 minutes from the last successful sweep. When a snapshot overruns its interval, the scheduler runs one catch-up sweep immediately.
+
+The dashboard shows local raw and archived counts, bytes and the newest snapshot timestamp. Filesystem paths and hashes stay on the host. The inventory refreshes on startup and maintenance passes. It excludes unfinished raw snapshots, including files with open SQLite journals. Archive counts alone do not establish recoverability.
+
+- **Default** — classic retention trims older raw copies to `TOUCHGRASS_SQLITE_BACKUP_KEEP` (14 by default). Existing archives remain untouched.
+- **Opt in** — stop any independent compressor after its current job finishes. Check the snapshot directory, ownership and available space, then set `TOUCHGRASS_SQLITE_BACKUP_COMPRESS=true` and restart. Only one scheduler should manage compression. Leave this flag off while an external timer is active.
+- **Verify** — each maintenance pass handles at most one eligible closed copy aged at least 48 hours, always preserving the newest three raw copies. A successful round trip must match the original SHA-256 before the raw file is removed. Inspect the resulting `.db.zst` and `.db.sha256` pair. The retention threshold now flags excess archives for review. Archives accumulate until an operator acts.
+- **Restore drill** — copy both files into an empty, private scratch directory. Run `zstd -d <snapshot>.db.zst` and `sha256sum -c <snapshot>.db.sha256` there, then run `sqlite3 -readonly <snapshot>.db 'PRAGMA integrity_check;'`. Expect `ok`. Never decompress over a running database.
+- **Roll back** — check the raw retention count first, disable compression and restart. Resume an external timer only after the in-process job has stopped.
+
 ## Disk accounting and cleanup
 
-`GET /api/storage/usage` requires `host.read` and fleet scope. It returns the latest background snapshot immediately, including explicit cold, stale and collection-failure freshness metadata. The expensive Docker disk-usage scan runs at most every five minutes with a dedicated single-permit admission guard and a 45-second daemon deadline, so it cannot occupy the fast Docker health/request budget. The response contains `sampled_at`, `image_layers_bytes` and largest-first `entries` (`id`, `name`, `kind`, nullable `size_bytes`, `status`). A failed refresh preserves the prior snapshot and marks it stale; cold state is never presented as a current zero.
+`GET /api/storage/usage` requires `host.read` and fleet scope. It reads a cached background snapshot. The collector waits at least five minutes between scans. Images, build cache and containers each have a 50-second deadline. The volume scan runs last and has up to four minutes. Scans never overlap. After a volume timeout, the running collector waits at least 30 minutes before retrying volumes. Other measurements continue on schedule. During that wait the report still lists `volumes` as missing and shows the timeout.
 
-Image layer usage counts shared layers once. Per-image sizes and cache entries can overlap and must not be summed into host usage. Container entries include writable layers only. Bind mounts, container logs, host logs, backups and filesystem metadata are not measured here. The host and Docker data root may be on different filesystems. The UI deliberately does not compute a misleading “other” total.
+On a cold start, the dashboard can show writable layers and independent cleanup estimates while volumes are still being measured. A fresh report with only `volumes` in `missing` excludes volumes from the project breakdown. An empty error category means the scan is in progress. A timeout leaves these partial figures available. Stale data or any other missing measurement hides the cleanup preview. Refresh the report after the scan completes to see combined sizes.
 
-The existing admin-only dangling-image cleanup remains available with confirmation and actual bytes reclaimed after execution. Logical dangling size is labelled an estimate. Tagged release images, volumes and bucket data are not included in this cleanup. No scheduled cleanup, build-cache purge, volume deletion, or arbitrary host-file deletion is introduced.
+The `applications` chart groups measured container writable layers and volumes by the Compose project label. Unlabeled objects remain in the inventory. Bind mounts, logs, backups and filesystem metadata are outside Docker accounting. `unknown_sizes` marks incomplete byte counts. `image_layers_bytes` counts shared layers once. Never sum image sizes, cache estimates and host usage. Docker and the host can use different filesystems.
+
+The read-only `cleanup` preview counts untagged images without a digest reference, child image or container and estimates their private bytes when Docker supplies shared sizes. It excludes images carrying `touchgrass.keep=true`. Cache review covers idle, unshared records at least 24 hours old without recent use. The default host cache budget of 10 GiB is advisory. Set `TOUCHGRASS_BUILD_CACHE_BUDGET_BYTES` to change it. No cache, volume or bucket data is deleted.
+
+An administrator can separately confirm a Docker dangling-image prune. Touchgrass checks a fresh inventory before pruning. An untagged image with a digest reference or `touchgrass.keep=true` blocks the operation. Tag the protected image before retrying. The daemon receives both dangling-only and keep-label exclusion filters. Avoid concurrent image changes during cleanup because Docker cannot atomically combine the reference check and prune. Review actual reclaimed bytes in the audit record. The preview is an estimate.
 
 ## Connect MinIO or another S3-compatible store
 

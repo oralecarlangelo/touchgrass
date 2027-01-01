@@ -30,9 +30,9 @@ func (s *Server) handleMetrics(w nethttp.ResponseWriter, r *nethttp.Request) {
 		return
 	}
 
-	limit, err := parseLimit(r.URL.Query().Get("limit"))
+	limit, err := parseBoundedLimit(r.URL.Query().Get("limit"), service.MaxMetricSamples)
 	if err != nil {
-		writeError(w, s.logger, err, "invalid limit (want 1-1000)", "invalid_request", nethttp.StatusBadRequest)
+		writeError(w, s.logger, err, "invalid limit (want 1-10000)", "invalid_request", nethttp.StatusBadRequest)
 
 		return
 	}
@@ -58,12 +58,16 @@ func parseSince(raw string) (time.Time, error) {
 
 // parseLimit parses an optional list bound; 0 selects the default.
 func parseLimit(raw string) (int, error) {
+	return parseBoundedLimit(raw, 1000)
+}
+
+func parseBoundedLimit(raw string, maximum int) (int, error) {
 	if raw == "" {
 		return 0, nil
 	}
 
 	limit, err := strconv.Atoi(raw)
-	if err != nil || limit < 1 || limit > 1000 {
+	if err != nil || limit < 1 || limit > maximum {
 		return 0, errors.New("limit out of range")
 	}
 

@@ -154,6 +154,25 @@ Use a dedicated monitoring role, private transport and verified certificates. Su
 
 After restarting the collector reload the browser. Inspect authenticated GET /api/services and /api/collectors/status across two refreshes. Confirm advancing timestamps, source ownership and expected disabled sources. If switching endpoints, verify new samples before retiring old access. Remove the new address and restore the previous source to roll back. Before downgrading to a build without machine targets, restore compatible health URLs.
 
+### Collect performance data for multiple projects
+
+Keep existing primary settings to preserve their checkpoints. The following optional comma-separated lists add independent read-only sources. They also work without a primary service. The example covers several registered service IDs.
+
+```sh
+TOUCHGRASS_HTTP_LOG_SERVICES=orders-api,billing-api
+TOUCHGRASS_NGINX_TIMING_LOGS=orders-web=/logs/orders.jsonl,billing-web=/logs/billing.jsonl
+TOUCHGRASS_POSTGRES_SOURCES=orders-api=pg/monitor/orders,billing-api=pg/monitor/billing
+TOUCHGRASS_REDIS_SOURCES=orders-api=orders-cache
+```
+
+- Choose one HTTP source per service. The Docker log reader uses existing Touch Grass log rows. It recognizes JSON records with an allowed `req.method`, numeric `res.statusCode` and numeric `responseTime` in milliseconds. It assigns the fixed route family `other`. HTTP timing storage excludes paths, headers and bodies. It starts with the newest 1,000 lines and follows up to 1,000 more per cycle. Missing timings and malformed lines do not enter the aggregate. Only use a stream that emits one completion record per request. Counts cover observed completions.
+- For Nginx, mount a distinct approved timing file per service read-only. Keep each stream isolated at the producer and rotate by rename and reopen. Never reuse a file across services.
+- PostgreSQL entries use `container/user/database`. Use a dedicated monitoring role. The additional probes isolate activity and statement counters to each database, omit cluster-wide WAL and background writer data and leave database administration and backup targets unchanged. The configured maximum connections value is server-wide.
+- Redis entries use `service=container`. Assign shared Redis to one owner. Its statistics cover the whole Redis instance and cannot identify which project caused activity.
+- Register services before enabling collection. The four lists accept up to 32 sources in total. Invalid entries, attempts to configure two sources of the same kind for one owner, and repeated target paths or database/container pairs fail startup. The existing primary settings continue to support direct database addresses.
+
+Restart Touch Grass. Check `/api/collectors/status` for `http_log:orders-api`, `nginx:orders-web`, `postgres:orders-api` or `redis:orders-api`. Each cursor tracks success separately from the latest observed record. A quiet poll can succeed with no new observations. Verify counts against the matching service before relying on alerts. Polls run serially to limit load. If collection falls behind, check the reported sampling times and database overhead. To roll back, remove the relevant list entries and restart Touch Grass. Prior aggregates remain available until retention expires.
+
 ### Verify the runtime shown in the console
 
 - For multiple containers on one host, leave Docker polling enabled. Compare the container count with the local inventory, check the inventory timestamp and switch between individual containers, average and maximum in service Performance. The maximum is calculated independently for CPU and memory at each sample time. An unreachable enabled daemon should still show a collection problem.
@@ -161,3 +180,29 @@ After restarting the collector reload the browser. Inspect authenticated GET /ap
 - With Docker polling off, Databases still shows the local store and configured targets. Storage retains host capacity and separately authorized object storage. Image changes and prune are disabled. Security keeps earlier episodes and separates collector incidents from workload findings. Disabled container scans provide no VM coverage.
 - Follow Service logs from Fleet and check Application for the last 24 hours. Container services default to Containers for the last hour. Explicit link bounds take priority. Both sources remain selectable. Activity shows up to 50 rows per source for the last day. The same message sent through two sources can appear twice.
 - Check that HTTP timing data belongs to the selected service and time window. Missing samples show as unavailable. A disabled collector can still have historical data. Check the collector timestamp before using a historical average as a live signal.
+
+### Runtime coverage
+
+For a service deployed by an independent blue/green rollout, use
+`TOUCHGRASS_OBSERVE_PAIRS=orders=shop/api` to observe both `api-blue` and
+`api-green` in Compose project `shop`. The registered recreate target must be
+one of those two names. Only use this for two instances of the same service
+under one access scope. Leave out any pair managed by two service owners.
+This setting changes monitoring only. Deployment commands retain the saved target.
+
+Set `TOUCHGRASS_DIAGNOSTICS=observe` first. Verify that Fleet has recent
+resource samples. Switch to `alerts` to record sustained CPU, memory, disk
+write and collection gaps in the local inbox. An active local service with
+no fresh container readings or successful Docker log polls for more than
+three intervals (at least two minutes) triggers a notice after a further
+minute of missing evidence. Recovery clears the notice state.
+The independent process profiler can stay off.
+
+Open a service's **Performance → Workload** to scan up to 4,096 recent log
+lines or 8 MiB. The panel requires log read access. It recognizes numeric
+JSON fields `workerCpuMs`, `elapsedMs`, `rssMiB`, `timerLagMs` on parent reports
+and `childCpuMs`, `wallMs`, `childPeakRssMiB` on individual completed jobs.
+Emit `queueWaitMs` when a job starts. Use interval CPU deltas and avoid duplicate
+reports. Overlapping span CPU is excluded. HTTP evidence includes combined
+access logs, timed JSON response records and slow-request summaries. Coverage
+depends on which events a service emits. The panel never returns log text.

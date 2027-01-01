@@ -310,6 +310,10 @@ runtime markers. It describes evidence as correlation, not source-level
 causality. A failed or stale collector reports its own status while historical
 data and the other collectors remain available.
 
+Summary and route reads total the whole range in SQL by method, route and
+upstream. Every sample counts, and the number of rows returned depends on the
+reviewed labels, not on the length of the range.
+
 The web application exposes **Performance** under **Signals** and a
 service-scoped **Performance** tab that reuses the same aggregate contracts.
 Both views link to existing Logs, Issues, Deployments, Fleet, and Database

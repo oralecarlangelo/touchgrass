@@ -36,7 +36,7 @@ type binding struct {
 
 func (b binding) summary() string {
 	g := b.Identity
-	return fmt.Sprintf("installation=%s grant=%s label=%q environment=%q services=%q logs=%t metadata=%t proposals=%t expires=%s", b.Installation, g.ID, g.Label, g.Environment, g.Services, g.Logs, g.Metadata, g.Propose, time.Unix(g.Expires, 0).UTC().Format(time.RFC3339))
+	return fmt.Sprintf("installation=%s grant=%s label=%q environment=%q services=%q logs=%t diagnostics=%t metadata=%t proposals=%t expires=%s", b.Installation, g.ID, g.Label, g.Environment, g.Services, g.Logs, g.Diagnostics, g.Metadata, g.Propose, time.Unix(g.Expires, 0).UTC().Format(time.RFC3339))
 }
 
 func (p profile) report() {

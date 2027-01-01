@@ -158,15 +158,16 @@ func (s *System) PruneImages(ctx context.Context) (model.ImagePruneView, error) 
 	}
 
 	report, err := s.docker.PruneImages(ctx)
+	if errors.Is(err, docker.ErrPruneProtected) {
+		return model.ImagePruneView{}, fmt.Errorf("%w: tag protected untagged images before cleanup", ErrConflict)
+	}
+
 	if err != nil {
 		return model.ImagePruneView{}, err
 	}
 
 	s.logger.Info("pruned dangling images", "deleted", report.Deleted, "reclaimed", report.ReclaimedBytes)
-	s.storageMu.Lock()
-	s.imagesFreshness.Stale = true
-	s.imagesFreshness.LastErrorCategory = "refresh_pending"
-	s.storageMu.Unlock()
+	s.invalidateImages()
 
 	select {
 	case s.imageRefresh <- struct{}{}:

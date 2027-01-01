@@ -6,7 +6,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import type { ImageView } from '@/lib/api.ts';
-import { formatBytes, formatTime } from '@/lib/format.ts';
+import { formatBinaryBytes, formatTime } from '@/lib/format.ts';
 import CopyButton from './CopyButton.tsx';
 import { closeAutoFocus } from './use-image-action.ts';
 
@@ -47,7 +47,7 @@ export default function ImageDetailsDialog({
         <DialogHeader>
           <DialogTitle>Image details</DialogTitle>
           <DialogDescription>
-            {image === null ? '' : `${formatBytes(image.size_bytes)} · made ${formatTime(image.created_at)} · used by ${image.containers} container${image.containers === 1 ? '' : 's'}`}
+            {image === null ? '' : `${formatBinaryBytes(image.size_bytes)} · made ${formatTime(image.created_at)} · used by ${image.containers} container${image.containers === 1 ? '' : 's'}`}
           </DialogDescription>
         </DialogHeader>
         {image !== null && (

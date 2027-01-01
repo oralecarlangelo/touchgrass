@@ -75,7 +75,14 @@ func TestSecurityFindingsFilterBeforePaging(t *testing.T) {
 
 	cookie := viewerCookie(t, server)
 
+	for _, invalid := range []string{"inventory=bogus", "inventory=running&source=collector"} {
+		status, _ := securityRequest(t, server, cookie, nethttp.MethodGet, "/api/security/findings?"+invalid, "")
+		if status != nethttp.StatusBadRequest {
+			t.Fatalf("invalid filter %s status=%d", invalid, status)
+		}
+	}
 	for _, tt := range []struct{ query, rule string }{
+		{query: "inventory=unknown&limit=1&offset=1", rule: "posture.first"},
 		{query: "source=workload&status=open&limit=1&offset=1", rule: "posture.first"},
 		{query: "source=workload&status=open&limit=1&q=EXAMPLE-API", rule: "posture.first"},
 		{query: "source=collector&limit=1", rule: "collector.security_process.failure"},

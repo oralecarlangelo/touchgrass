@@ -14,6 +14,7 @@ import {
 } from '@/components/ui/select';
 import { DetailsPanel, PanelError } from './performance/PerformancePanel.tsx';
 import CollectorStatus from './performance/CollectorStatus.tsx';
+import CompareWindow from './performance/CompareWindow.tsx';
 import DependencyPanels from './performance/DependencyPanels.tsx';
 import PerformanceSummary, {
   PerformanceSummarySkeleton,
@@ -32,7 +33,7 @@ import {
   type PerformanceFilters,
   type ServiceView,
 } from '@/lib/api.ts';
-import { collectorState } from '@/lib/performance.ts';
+import { collectorState, comparisonStart } from '@/lib/performance.ts';
 import { investigationHref } from '@/lib/investigation.ts';
 import { usePanelRead } from '@/lib/use-panel-read.ts';
 
@@ -45,7 +46,7 @@ const ranges = [
   { hours: 168, label: '7d' },
 ] as const;
 
-function filtersFor(hours: number, serviceId: string): PerformanceFilters {
+function filtersFor(hours: number, serviceId: string, compareFrom: string): PerformanceFilters {
   const end = new Date();
   const start = new Date(end.getTime() - hours * 60 * 60 * 1000);
 
@@ -53,6 +54,7 @@ function filtersFor(hours: number, serviceId: string): PerformanceFilters {
     serviceId: serviceId === 'all' ? undefined : serviceId,
     start: start.toISOString(),
     end: end.toISOString(),
+    compareStart: comparisonStart(compareFrom, start, end),
     resolution: 'auto',
     sort: 'p95_ms',
     limit: 50,
@@ -77,14 +79,15 @@ export default function PerformanceScreen({
     canFleet || services.some((service) => service.id === chosenServiceId)
       ? chosenServiceId
       : (services[0]?.id ?? '');
+  const [compareFrom, setCompareFrom] = useState('');
   const [refresh, setRefresh] = useState(0);
   const [timelineOpen, setTimelineOpen] = useState(false);
   const [routesOpen, setRoutesOpen] = useState(false);
   const [dependenciesOpen, setDependenciesOpen] = useState(false);
   const [discoveryOpen, setDiscoveryOpen] = useState(false);
 
-  const filters = useMemo(() => filtersFor(hours, serviceId), [hours, refresh, serviceId]);
-  const scope = `${serviceId}:${hours}`;
+  const filters = useMemo(() => filtersFor(hours, serviceId, compareFrom), [compareFrom, hours, refresh, serviceId]);
+  const scope = `${serviceId}:${hours}:${compareFrom}`;
   const hasScope = serviceId !== '';
   const readSummary = useCallback((signal: AbortSignal) => fetchPerformanceSummary(filters, signal), [filters]);
   const readTimeline = useCallback((signal: AbortSignal) => fetchPerformanceTimeline(filters, signal), [filters]);
@@ -167,6 +170,8 @@ export default function PerformanceScreen({
         </div>
       </div>
 
+      <CompareWindow value={compareFrom} filters={filters} onChange={setCompareFrom} />
+
       <PanelError name="performance summary" error={summary.error} retry={summary.retry} />
       {summary.data !== null ? (
         <PerformanceSummary stale={summary.error !== null} summary={summary.data} routes={routes.data} />
@@ -205,7 +210,9 @@ export default function PerformanceScreen({
       <DetailsPanel title="HTTP routes" description="Compare total time, slow responses and errors" onChange={setRoutesOpen}>
         <PanelError name="HTTP routes" error={routes.error} retry={routes.retry} />
         {routes.loading && routes.data === null && <p role="status">Loading routes…</p>}
-        {routes.data !== null && <RouteTable routes={routes.data} />}
+        {routes.data !== null && (
+          <RouteTable routes={routes.data} filters={filters} onUnauthorized={onUnauthorized} />
+        )}
       </DetailsPanel>
       <DetailsPanel title="Database signals" description="Review PostgreSQL and Redis samples" onChange={setDependenciesOpen}>
         <PanelError name="PostgreSQL" error={postgres.error} retry={postgres.retry} />
@@ -230,7 +237,7 @@ export default function PerformanceScreen({
           <CardContent>
             {summary.data.anomalies.length === 0 ? (
               <p className="text-muted-foreground text-sm">
-                No notable change against the preceding window.
+                No notable change against the comparison window.
               </p>
             ) : (
               <div className="space-y-2">

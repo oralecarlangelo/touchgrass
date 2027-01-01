@@ -95,7 +95,7 @@ type backgroundLoops struct {
 	backupInterval      time.Duration
 	maintenance         *service.Maintenance
 	maintenanceInterval time.Duration
-	performance         *service.PerformanceCollector
+	performance         service.PerformanceCollectors
 	runtimeEvents       *service.ContainerEventCollector
 	fleetInventory      *service.FleetInventory
 	processSecurity     *service.ProcessScanner
@@ -247,6 +247,7 @@ func newServeServer(
 	return http.New(http.Config{
 		Developer:       services.developer,
 		ClusterFile:     os.Getenv("TOUCHGRASS_CLUSTER_REPORT"),
+		HostCheckFile:   os.Getenv("TOUCHGRASS_HOST_CHECK_FILE"),
 		Machines:        services.machines,
 		Objects:         objects,
 		ObjectStorePath: objectStorePath,
@@ -358,12 +359,14 @@ func runServe(args []string) error {
 		services: serviceStore, docker: dockerClient, db: db, cfg: cfg, logger: logger,
 	}
 	performance := service.NewPerformance(service.PerformanceConfig{
-		RouteLabels: strings.Split(cfg.RouteLabels, ","),
-		Services:    serviceStore,
-		Store:       store.NewPerformanceStore(db),
-		Metrics:     store.NewMetricStore(db),
-		Deploys:     deployStore,
+		PrimaryServiceID: cfg.PerformanceServiceID, Sources: cfg.PerformanceSources,
+		Services: serviceStore,
+		Store:    store.NewPerformanceStore(db),
+		Metrics:  store.NewMetricStore(db),
+		Deploys:  deployStore,
 	})
+
+	dockerClient.SetCacheBudget(cfg.BuildCacheBudgetBytes)
 	audit := service.NewAudit(serviceStore, store.NewAuditStore(db))
 	sampler := newSampler(wiring, performance, audit)
 	deploys := service.NewDeploys(serviceStore, deployStore).WithAudit(audit)
@@ -373,7 +376,8 @@ func runServe(args []string) error {
 	sys := newServeSystem(dockerClient, cfg, logger)
 	databases := newDatabase(db, cfg, logger)
 	maintenance := newMaintenance(db, cfg, logger)
-	performanceCollector, err := newPerformanceCollector(ctx, wiring)
+
+	performanceCollector, err := newPerformanceCollectors(ctx, wiring)
 	if err != nil {
 		return err
 	}
@@ -399,6 +403,7 @@ func runServe(args []string) error {
 		return err
 	}
 	cutover := service.NewCutover(service.CutoverConfig{
+		DeployGuard: cfg.DeployGuard, HostSnapshot: sys.DeploymentHost,
 		Services:      serviceStore,
 		Docker:        dockerClient,
 		Deploys:       deploys,
@@ -474,6 +479,7 @@ func runServe(args []string) error {
 	group.Go(func() { securityService.RunSuppressionExpiry(ctx, time.Minute) })
 
 	diagnostics := service.NewDiagnostics(service.DiagnosticsConfig{
+		MetricInterval: cfg.MetricsInterval, LogInterval: cfg.LogPollInterval,
 		Settings: cfg.Diagnostics, DB: db, Inventory: fleetInventory, Audit: audit,
 		ServiceID: cfg.PerformanceServiceID, Logger: logger,
 		Busy: func(id string) bool { return cutover.Active(id) || envService.Active(id) || databases.Active() },
@@ -618,6 +624,7 @@ func newMaintenance(db *store.DB, cfg config.Config, logger *slog.Logger) *servi
 	return service.NewMaintenance(service.MaintenanceConfig{
 		Store: store.NewMaintenanceStore(db), Backupper: db,
 		Interval: cfg.MaintenanceInterval, BackupDir: cfg.SQLiteBackupDir, BackupKeep: cfg.SQLiteBackupKeep,
+		BackupCompress: cfg.SQLiteBackupCompress, DatabasePath: cfg.DB,
 		Policy: model.MaintenancePolicy{
 			BatchSize: model.MaximumMaintenanceBatch, MaxBytes: cfg.SQLiteMaxBytes,
 			CatchUpBatches:         model.MaximumCatchUpBatches,
@@ -633,6 +640,61 @@ func newMaintenance(db *store.DB, cfg config.Config, logger *slog.Logger) *servi
 		},
 		Logger: logger,
 	})
+}
+
+// Additional sources are read-only. They never set a database administration
+// target or opt a service into backups or deployment controls.
+func newPerformanceCollectors(ctx context.Context, wiring serveWiring) (service.PerformanceCollectors, error) {
+	primary, err := newPerformanceCollector(ctx, wiring)
+	if err != nil {
+		return nil, err
+	}
+
+	collectors := service.PerformanceCollectors{}
+	if wiring.cfg.PerformanceServiceID != "" {
+		collectors = append(collectors, primary)
+	}
+
+	writer := store.NewPerformanceStore(wiring.db)
+	for _, source := range wiring.cfg.PerformanceSources {
+		if _, err := wiring.services.Get(ctx, source.ServiceID); err != nil {
+			return nil, fmt.Errorf("validating %s service %q: %w", source.Engine, source.ServiceID, err)
+		}
+
+		cfg := service.PerformanceCollectorConfig{
+			ServiceID: source.ServiceID, Scoped: true, Environment: wiring.cfg.Env,
+			Interval: wiring.cfg.PerformanceInterval, Writer: writer, Logger: wiring.logger,
+		}
+
+		switch source.Engine {
+		case "nginx", "http_log":
+			key := service.PerformanceSourceName(source.Engine, source.ServiceID)
+
+			cursor, err := writer.Get(ctx, key)
+			if err != nil && !errors.Is(err, store.ErrCollectorCursorNotFound) {
+				return nil, fmt.Errorf("loading %s collector cursor: %w", key, err)
+			}
+
+			if source.Engine == "http_log" {
+				cfg.HTTP = service.NewHTTPLogSource(store.NewLogStore(wiring.db), source.ServiceID, cursor)
+			} else {
+				parser := nginxlog.Parser{RouteLabels: strings.Split(wiring.cfg.RouteLabels, ",")}
+				cfg.HTTP = nginxlog.NewTailer(source.Target, parser, key, cursor)
+			}
+		case "postgres":
+			cfg.Postgres = dbstats.NewPostgres(dbstats.PostgresConfig{
+				Container: source.Target, User: source.User, Database: source.Database, DatabaseOnly: true,
+			})
+		case "redis":
+			cfg.Redis = dbstats.NewRedis(dbstats.RedisConfig{Container: source.Target})
+		default:
+			return nil, errors.New("unknown performance source")
+		}
+
+		collectors = append(collectors, service.NewPerformanceCollector(cfg))
+	}
+
+	return collectors, nil
 }
 
 // newPerformanceCollector validates service ownership and wires enabled

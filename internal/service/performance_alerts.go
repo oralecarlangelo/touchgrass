@@ -31,6 +31,14 @@ func (p *Performance) AlertValue(ctx context.Context, serviceID, metric string) 
 	if source == "" {
 		return 0, false, fmt.Errorf("%w: invalid performance metric", ErrInvalidInput)
 	}
+
+	isHTTP := source == nginxSource
+
+	source = p.alertSource(serviceID, source)
+	if source == "" {
+		return 0, false, nil
+	}
+
 	now := p.now().UTC()
 	cursor, err := p.store.Get(ctx, source)
 	if errors.Is(err, store.ErrCollectorCursorNotFound) {
@@ -39,7 +47,10 @@ func (p *Performance) AlertValue(ctx context.Context, serviceID, metric string) 
 	if err != nil {
 		return 0, false, fmt.Errorf("loading %s collector status: %w", source, err)
 	}
-	if cursor.LastSuccessAt.IsZero() || now.Sub(cursor.LastSuccessAt) > collectorStaleAfter {
+
+	age := now.Sub(cursor.LastSuccessAt)
+	if cursor.LastSuccessAt.IsZero() || age < 0 || age > collectorStaleAfter || cursor.LastError == "disabled" ||
+		isHTTP && cursor.LastError != "" {
 		return 0, false, nil
 	}
 
@@ -92,10 +103,25 @@ func (p *Performance) AlertValue(ctx context.Context, serviceID, metric string) 
 	return 0, false, nil
 }
 
+func (p *Performance) alertSource(serviceID, engine string) string {
+	for _, scoped := range p.sources {
+		matches := scoped.Engine == engine || engine == nginxSource && scoped.Engine == httpLogEngine
+		if matches && scoped.ServiceID == serviceID {
+			return PerformanceSourceName(scoped.Engine, serviceID)
+		}
+	}
+
+	if serviceID == p.primaryServiceID || p.primaryServiceID == "" && len(p.sources) == 0 {
+		return engine
+	}
+
+	return ""
+}
+
 func performanceMetricSource(metric string) string {
 	switch metric {
 	case model.MetricHTTPP95, model.MetricHTTPErrorRate:
-		return "nginx"
+		return nginxSource
 	case model.MetricPostgresConnectionPct:
 		return "postgres"
 	case model.MetricRedisEvictions:

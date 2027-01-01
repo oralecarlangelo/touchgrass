@@ -1,34 +1,36 @@
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { CircleDashed, Layers, Lock, Tags } from 'lucide-react';
+
 import { Skeleton } from '@/components/ui/skeleton';
 import type { ImageSummary } from '@/lib/api.ts';
-import { formatBytes } from '@/lib/format.ts';
-
-function SummaryCard({ title, value, hint }: { title: string; value: string | null; hint?: string }) {
-  return (
-    <Card>
-      <CardHeader className="pb-2">
-        <CardTitle className="text-sm font-medium">{title}</CardTitle>
-      </CardHeader>
-      <CardContent>
-        {value === null ? <Skeleton className="h-8 w-20" /> : <p className="text-2xl font-semibold">{value}</p>}
-        {hint !== undefined && <p className="text-muted-foreground mt-1 text-xs">{hint}</p>}
-      </CardContent>
-    </Card>
-  );
-}
+import { formatBinaryBytes } from '@/lib/format.ts';
 
 export default function ImageSummaryCards({ summary, hasSample }: { summary: ImageSummary | null; hasSample: boolean }) {
-  const show = (text: (s: ImageSummary) => string) => (summary === null ? null : hasSample ? text(summary) : '—');
+  if (!summary) return <Skeleton className="h-12 w-full" />;
+  if (!hasSample) return null;
+
+  const rows = [
+    { label: 'Images', icon: Layers, count: summary.count, hint: 'Logical size', bytes: summary.size_bytes },
+    { label: 'In use', icon: Lock, count: summary.in_use_count },
+    { label: 'Unused', icon: Tags, count: summary.unused_count, hint: 'incl. leftovers' },
+    { label: 'Leftovers', icon: CircleDashed, count: summary.dangling_count, hint: 'Estimated', bytes: summary.dangling_bytes },
+  ];
+
   return (
-    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-      <SummaryCard title="Images" value={show((s) => String(s.count))} />
-      <SummaryCard title="Total size" value={show((s) => formatBytes(s.size_bytes))} hint="Shared parts are counted more than once." />
-      <SummaryCard title="In use / not used" value={show((s) => `${s.in_use_count} / ${s.unused_count}`)} />
-      <SummaryCard
-        title="Leftovers"
-        value={show((s) => `${s.dangling_count} · ${formatBytes(s.dangling_bytes)}`)}
-        hint="Old image layers no longer named by anything."
-      />
-    </div>
+    <dl className="grid grid-cols-2 gap-x-3 gap-y-4 border-b pb-4 sm:grid-cols-4">
+      {rows.map(({ label, icon: Icon, count, hint, bytes }) => (
+        <div key={label} className="min-w-0">
+          <dt className="flex items-center gap-1.5 text-xs text-muted-foreground"><Icon className="size-3.5" aria-hidden />{label}</dt>
+          <dd className="mt-1 flex flex-wrap items-baseline gap-x-2 tabular-nums">
+            <span className="text-lg font-semibold">{count.toLocaleString()}</span>
+            {bytes === undefined && hint && <span className="text-xs text-muted-foreground">{hint}</span>}
+            {bytes !== undefined && (
+              <span className="text-xs text-muted-foreground" title="Image layers may be shared">
+                <span className="sr-only">{hint} </span>≈ {formatBinaryBytes(bytes)}
+              </span>
+            )}
+          </dd>
+        </div>
+      ))}
+    </dl>
   );
 }

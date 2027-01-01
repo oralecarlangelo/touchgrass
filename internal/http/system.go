@@ -51,13 +51,13 @@ func (s *Server) handleDockerImages(w nethttp.ResponseWriter, r *nethttp.Request
 // handlePruneImages removes dangling images only.
 func (s *Server) handlePruneImages(w nethttp.ResponseWriter, r *nethttp.Request) {
 	report, err := s.system.PruneImages(r.Context())
-	if err != nil {
-		writeServiceError(w, s.logger, err, "failed to prune images")
 
-		return
+	detail := imageAuditDetail{Action: imageActionPrune}
+	if err == nil {
+		detail.Prune = &report
 	}
 
-	writeJSON(w, s.logger, nethttp.StatusOK, report)
+	s.finishImageAction(w, r, detail, report, err)
 }
 
 // handleSystem returns the host + daemon + self snapshot.

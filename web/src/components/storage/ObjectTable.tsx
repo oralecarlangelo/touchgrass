@@ -3,7 +3,7 @@ import { memo, useDeferredValue, useMemo, useState } from 'react';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { objectAction, objectPageSizes, type BucketObject, type ObjectPage, type ObjectPageSize } from '@/lib/api';
-import { formatBytes, formatTime } from '@/lib/format';
+import { formatBinaryBytes, formatTime } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
 // Rows the browser lays out only when scrolled near (no extra dependency).
@@ -59,7 +59,7 @@ export const ObjectTable = memo(function ObjectTable(props: ObjectTableProps) {
       <p className="text-muted-foreground text-xs" role="status">
         {page.objects.length === 0 ? 'Nothing here' : `Showing ${first}–${last}`}
         {deferredFilter.trim() && ` · ${visible.length} match “${deferredFilter.trim()}”`}
-        {` · ${formatBytes(bytes)} in files on this page`}
+        {` · ${formatBinaryBytes(bytes)} in files on this page`}
         {loading && (stale ? ' · Loading…' : ' · Checking for changes…')}
       </p>
     </div>
@@ -111,7 +111,7 @@ const ObjectRow = memo(function ObjectRow({ item, bucket, directory, writable, o
     <td className="max-w-96 break-all p-2">{item.folder
       ? <button type="button" data-slot="button" className={folderClass} title={item.key} onClick={() => onOpen(item.key)}>{name.replace(/\/$/, '')}</button>
       : <span className="font-mono text-xs" title={item.key}>{name}</span>}</td>
-    <td className="whitespace-nowrap p-2">{item.folder ? 'Folder' : formatBytes(item.size)}</td>
+    <td className="whitespace-nowrap p-2">{item.folder ? 'Folder' : formatBinaryBytes(item.size)}</td>
     <td className="p-2">{item.folder ? '—' : formatTime(item.modified)}</td>
     <td className="p-2">{!item.folder && <div className="flex gap-2">
       <button type="button" data-slot="button" className={downloadClass} disabled={downloading} onClick={() => void download()}>{downloading ? 'Preparing…' : 'Download'}</button>

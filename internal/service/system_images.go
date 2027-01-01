@@ -414,6 +414,7 @@ func inUseMessage(names []string) string {
 func (s *System) forgetImage(id string) {
 	s.storageMu.Lock()
 	s.imageGeneration++
+	s.storage.Cleanup = nil
 	s.images = slices.DeleteFunc(s.images, func(img model.ImageView) bool { return img.ID == id })
 	s.imagesFreshness.Stale = true
 	s.imagesFreshness.LastErrorCategory = "refresh_pending"
@@ -428,12 +429,20 @@ func (s *System) forgetImage(id string) {
 // afterImageChange refreshes the cache now so the next list is correct;
 // a failed refresh leaves it marked stale.
 func (s *System) afterImageChange(ctx context.Context) {
+	s.invalidateImages()
+	s.refreshImages(context.WithoutCancel(ctx))
+}
+
+// Invalidate both image views before refreshing the fast inventory. A slow
+// storage scan that already sampled the old images must not reinstate its preview.
+func (s *System) invalidateImages() {
 	s.storageMu.Lock()
+	defer s.storageMu.Unlock()
+
+	s.imageGeneration++
+	s.storage.Cleanup = nil
 	s.imagesFreshness.Stale = true
 	s.imagesFreshness.LastErrorCategory = "refresh_pending"
-	s.storageMu.Unlock()
-
-	s.refreshImages(context.WithoutCancel(ctx))
 }
 
 // cachedImage returns the cached view of id, or a bare one if the

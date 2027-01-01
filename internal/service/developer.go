@@ -19,6 +19,7 @@ import (
 
 // Developer isolates developer access from interactive console authentication.
 type Developer struct {
+	db         *store.DB
 	machines   *Machines
 	path       string
 	signingKey string
@@ -55,6 +56,7 @@ type Management struct {
 	Environment string
 	Services    []string
 	Logs        bool
+	Diagnostics bool
 	Metadata    bool
 	Propose     bool
 	Next        string
@@ -88,7 +90,7 @@ func NewDeveloper(db *store.DB, path string) *Developer {
 		return nil
 	}
 
-	return &Developer{path: path, signingKey: rand.Text(), records: store.NewDeveloperStore(db), users: store.NewUserStore(db), services: store.NewServiceStore(db)}
+	return &Developer{db: db, path: path, signingKey: rand.Text(), records: store.NewDeveloperStore(db), users: store.NewUserStore(db), services: store.NewServiceStore(db)}
 }
 
 func (d *Developer) manifests() (map[string]Manifest, error) {
@@ -184,7 +186,7 @@ func (d *Developer) create(ctx context.Context, actor string, in Management) (st
 		return store.Grant{}, errDeveloper
 	}
 
-	if len(in.Label) < 1 || len(in.Label) > 80 || (!in.Metadata && !in.Logs) || (in.Propose && !in.Metadata) {
+	if len(in.Label) < 1 || len(in.Label) > 80 || (!in.Metadata && !in.Logs && !in.Diagnostics) || (in.Propose && !in.Metadata) {
 		return store.Grant{}, errDeveloper
 	}
 
@@ -198,7 +200,7 @@ func (d *Developer) create(ctx context.Context, actor string, in Management) (st
 		return store.Grant{}, err
 	}
 
-	return store.Grant{Issuer: actor, IssuerID: issuer.ID, Subject: u.Username, SubjectID: u.ID, Label: in.Label, Environment: in.Environment, Services: in.Services, Logs: in.Logs, Metadata: in.Metadata, Propose: in.Propose, Expires: time.Now().Add(time.Duration(in.Days) * 24 * time.Hour).Unix()}, nil
+	return store.Grant{Issuer: actor, IssuerID: issuer.ID, Subject: u.Username, SubjectID: u.ID, Label: in.Label, Environment: in.Environment, Services: in.Services, Logs: in.Logs, Diagnostics: in.Diagnostics, Metadata: in.Metadata, Propose: in.Propose, Expires: time.Now().Add(time.Duration(in.Days) * 24 * time.Hour).Unix()}, nil
 }
 
 func (d *Developer) rotate(ctx context.Context, id string) (store.Grant, error) {
@@ -328,6 +330,10 @@ func validGrant(in Management) bool {
 }
 
 func granted(subject authz.Subject, id string, g store.Grant) bool {
+	if g.Diagnostics && (!subject.Can(authz.MetricsRead, id) || !subject.Can(authz.DeployRead, id)) {
+		return false
+	}
+
 	return (!g.Logs || subject.Can(authz.LogsRead, id)) && (!g.Metadata || subject.Can(authz.EnvReadKeys, id)) && (!g.Propose || subject.Can(authz.EnvStage, id))
 }
 

@@ -130,6 +130,7 @@ type SecurityEvaluation struct {
 }
 
 type SecurityFinding struct {
+	InventoryMatch     string                `json:"inventory_match,omitempty"`
 	ID                 int64                 `json:"id"`
 	Fingerprint        string                `json:"fingerprint"`
 	Episode            int                   `json:"episode"`
@@ -154,6 +155,7 @@ type SecurityFinding struct {
 }
 
 type SecurityFindingQuery struct {
+	Inventory   string
 	Status      SecurityFindingStatus
 	Severity    SecuritySeverity
 	ContainerID string
@@ -165,6 +167,9 @@ type SecurityFindingQuery struct {
 }
 
 type SecuritySummary struct {
+	InventoryAt         *time.Time        `json:"inventory_at,omitempty"`
+	InventoryComplete   bool              `json:"inventory_complete"`
+	RunningPriority     int               `json:"running_priority"`
 	CollectorSuppressed int               `json:"collector_suppressed"`
 	CollectorHigh       int               `json:"collector_high"`
 	CollectorCritical   int               `json:"collector_critical"`

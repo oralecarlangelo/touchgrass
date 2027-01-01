@@ -5,11 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"sort"
-	"strings"
 	"time"
 
+	"github.com/oralecarlangelo/touchgrass/internal/config"
 	"github.com/oralecarlangelo/touchgrass/internal/model"
 	"github.com/oralecarlangelo/touchgrass/internal/store"
 )
@@ -23,10 +24,15 @@ const (
 	collectorStaleAfter     = 3 * time.Minute
 )
 
-var performanceRouteFamilies = map[string]bool{
-	"health": true, "auth": true, "public_events": true, "account_orders": true,
-	"checkout": true, "callbacks": true, "admin": true, "organization": true,
-	"static": true, "other": true,
+// routeFamilyPattern is the fixed-label shape the collector stores. Matching
+// the shape, and not the labels configured today, keeps rows readable after an
+// operator retires their label. Raw paths and queries never match.
+var routeFamilyPattern = regexp.MustCompile("^[a-z][a-z0-9_]{0,39}$")
+
+// performanceMethods are the methods the collector stores for HTTP traffic.
+var performanceMethods = map[string]bool{
+	"GET": true, "HEAD": true, "POST": true, "PUT": true, "PATCH": true,
+	"DELETE": true, "OPTIONS": true, "OTHER": true,
 }
 
 var performanceSorts = map[string]bool{
@@ -34,39 +40,53 @@ var performanceSorts = map[string]bool{
 }
 
 var collectorSources = []string{
-	"nginx", "postgres", "redis", "log_volume", "docker_events",
+	nginxSource, "postgres", "redis", "log_volume", "docker_events",
 	"security_posture", "security_process", "security_diff",
 }
 
 // PerformanceConfig wires bounded investigation reads.
 type PerformanceConfig struct {
-	RouteLabels []string
-	Services    *store.ServiceStore
-	Store       *store.PerformanceStore
-	Metrics     *store.MetricStore
-	Deploys     *store.DeployStore
-	Now         func() time.Time
+	PrimaryServiceID string
+	Sources          []config.PerformanceSource
+	Services         *store.ServiceStore
+	Store            *store.PerformanceStore
+	Metrics          *store.MetricStore
+	Deploys          *store.DeployStore
+	Now              func() time.Time
 }
 
 // Performance validates and correlates bounded native-source aggregates.
 type Performance struct {
-	routeLabels []string
-	services    *store.ServiceStore
-	store       *store.PerformanceStore
-	metrics     *store.MetricStore
-	deploys     *store.DeployStore
-	now         func() time.Time
+	primaryServiceID string
+	sources          []config.PerformanceSource
+	services         *store.ServiceStore
+	store            *store.PerformanceStore
+	metrics          *store.MetricStore
+	deploys          *store.DeployStore
+	now              func() time.Time
 }
 
 // PerformanceSnapshot is the aggregate used for current/comparison windows.
+//
+// Percentiles are the upper bound of the timing bucket they fall in. Past the
+// last bound the value stays at 5000 and the matching Above5S field is true.
+// The upstream averages cover only requests that reached an upstream, and are
+// nil when none did.
 type PerformanceSnapshot struct {
-	RequestCount int64   `json:"request_count"`
-	ErrorCount   int64   `json:"error_count"`
-	ErrorRate    float64 `json:"error_rate"`
-	AverageMS    float64 `json:"average_ms"`
-	P50MS        float64 `json:"p50_ms"`
-	P95MS        float64 `json:"p95_ms"`
-	P99MS        float64 `json:"p99_ms"`
+	RequestCount         int64    `json:"request_count"`
+	ErrorCount           int64    `json:"error_count"`
+	ErrorRate            float64  `json:"error_rate"`
+	AverageMS            float64  `json:"average_ms"`
+	AverageUpstreamMS    *float64 `json:"average_upstream_ms"`
+	AverageHeaderMS      *float64 `json:"average_header_ms"`
+	AverageResponseBytes float64  `json:"average_response_bytes"`
+	Over5SCount          int64    `json:"over_5s_count"`
+	P50MS                float64  `json:"p50_ms"`
+	P95MS                float64  `json:"p95_ms"`
+	P99MS                float64  `json:"p99_ms"`
+	P50Above5S           bool     `json:"p50_above_5s"`
+	P95Above5S           bool     `json:"p95_above_5s"`
+	P99Above5S           bool     `json:"p99_above_5s"`
 }
 
 // PerformanceAnomaly uses correlation language deliberately; it does not
@@ -115,10 +135,13 @@ type PerformanceTimeline struct {
 	Deployments []model.Deploy             `json:"deployments"`
 }
 
-// PerformanceRoute is one route-family row with its preceding-window values.
+// PerformanceRoute is one route-family row with its comparison-window values.
+// Upstream is set only when the query groups by upstream. For browser samples
+// it names what the page waited on.
 type PerformanceRoute struct {
 	Method      string `json:"method"`
 	RouteFamily string `json:"route_family"`
+	Upstream    string `json:"upstream,omitempty"`
 	PerformanceSnapshot
 	Previous PerformanceSnapshot `json:"previous"`
 }
@@ -131,28 +154,29 @@ func NewPerformance(cfg PerformanceConfig) *Performance {
 	}
 
 	return &Performance{
+		primaryServiceID: cfg.PrimaryServiceID, sources: cfg.Sources,
 		services: cfg.Services, store: cfg.Store, metrics: cfg.Metrics,
-		deploys: cfg.Deploys, now: now, routeLabels: cfg.RouteLabels,
+		deploys: cfg.Deploys, now: now,
 	}
 }
 
-// Summary returns current and preceding-window HTTP aggregates.
+// Summary returns current and comparison-window HTTP aggregates.
 func (p *Performance) Summary(ctx context.Context, query model.PerformanceQuery) (PerformanceSummary, error) {
 	query, err := p.normalize(ctx, query)
 	if err != nil {
 		return PerformanceSummary{}, err
 	}
-	current, err := p.httpBuckets(ctx, query)
+
+	current, err := p.httpTotals(ctx, query)
 	if err != nil {
 		return PerformanceSummary{}, err
 	}
-	previousQuery := query
-	duration := query.End.Sub(query.Start)
-	previousQuery.Start, previousQuery.End = query.Start.Add(-duration), query.Start
-	previous, err := p.httpBuckets(ctx, previousQuery)
+
+	previous, err := p.httpTotals(ctx, comparisonQuery(query))
 	if err != nil {
 		return PerformanceSummary{}, err
 	}
+
 	currentSnapshot := summarizeHTTP(current)
 	previousSnapshot := summarizeHTTP(previous)
 	return PerformanceSummary{
@@ -169,34 +193,35 @@ func (p *Performance) Routes(ctx context.Context, query model.PerformanceQuery) 
 	if err != nil {
 		return nil, err
 	}
-	current, err := p.httpBuckets(ctx, query)
+
+	current, err := p.httpTotals(ctx, query)
 	if err != nil {
 		return nil, err
 	}
-	duration := query.End.Sub(query.Start)
-	previousQuery := query
-	previousQuery.Start, previousQuery.End = query.Start.Add(-duration), query.Start
-	previous, err := p.httpBuckets(ctx, previousQuery)
+
+	previous, err := p.httpTotals(ctx, comparisonQuery(query))
 	if err != nil {
 		return nil, err
 	}
-	currentRoutes := groupRoutes(current)
-	previousRoutes := groupRoutes(previous)
+
+	byUpstream := query.GroupBy == model.PerformanceGroupUpstream
+	currentRoutes := groupRoutes(current, byUpstream)
+	previousRoutes := groupRoutes(previous, byUpstream)
+
 	rows := make([]PerformanceRoute, 0, len(currentRoutes))
 	for key, aggregate := range currentRoutes {
-		parts := strings.SplitN(key, "\x1f", 2)
 		rows = append(rows, PerformanceRoute{
-			Method: parts[0], RouteFamily: parts[1],
+			Method: key.method, RouteFamily: key.family, Upstream: key.upstream,
 			PerformanceSnapshot: summarizeHTTP(aggregate), Previous: summarizeHTTP(previousRoutes[key]),
 		})
 	}
+
 	sortRoutes(rows, query.Sort)
+
 	if len(rows) > query.Limit {
 		rows = rows[:query.Limit]
 	}
-	if rows == nil {
-		rows = []PerformanceRoute{}
-	}
+
 	return rows, nil
 }
 
@@ -316,9 +341,10 @@ func (p *Performance) Timeline(ctx context.Context, query model.PerformanceQuery
 	result := make([]PerformanceTimelinePoint, 0, len(points))
 	for _, item := range points {
 		item.point.ErrorRate = percent(item.point.ErrorCount, item.point.RequestCount)
-		item.point.P50MS = histogramPercentile(item.histogram, 0.50)
-		item.point.P95MS = histogramPercentile(item.histogram, 0.95)
-		item.point.P99MS = histogramPercentile(item.histogram, 0.99)
+		item.point.P50MS, _ = histogramPercentile(item.histogram, 0.50)
+		item.point.P95MS, _ = histogramPercentile(item.histogram, 0.95)
+		item.point.P99MS, _ = histogramPercentile(item.histogram, 0.99)
+
 		if item.resources > 0 {
 			cpu := item.cpuTotal / float64(item.resources)
 			item.point.CPUPercent = &cpu
@@ -357,8 +383,14 @@ func (p *Performance) Timeline(ctx context.Context, query model.PerformanceQuery
 // CollectorStatus returns known source states, including never-run sources.
 func (p *Performance) CollectorStatus(ctx context.Context) ([]model.CollectorStatus, error) {
 	now := p.now().UTC()
-	result := make([]model.CollectorStatus, 0, len(collectorSources))
-	for _, source := range collectorSources {
+
+	sources := slices.Clone(collectorSources)
+	for _, scoped := range p.sources {
+		sources = append(sources, PerformanceSourceName(scoped.Engine, scoped.ServiceID))
+	}
+
+	result := make([]model.CollectorStatus, 0, len(sources))
+	for _, source := range sources {
 		cursor, err := p.store.Get(ctx, source)
 		if errors.Is(err, store.ErrCollectorCursorNotFound) {
 			result = append(result, model.CollectorStatus{Source: source, Stale: true})
@@ -420,10 +452,14 @@ func (p *Performance) normalize(ctx context.Context, query model.PerformanceQuer
 		return query, fmt.Errorf("%w: invalid sort", ErrInvalidInput)
 	}
 
-	if query.RouteFamily != "" && !performanceRouteFamilies[query.RouteFamily] &&
-		!slices.Contains(p.routeLabels, query.RouteFamily) {
-		return query, fmt.Errorf("%w: invalid route family", ErrInvalidInput)
+	if err := validateRouteFilters(query); err != nil {
+		return query, err
 	}
+
+	if !query.CompareStart.IsZero() && query.CompareStart.Add(duration).After(query.Start) {
+		return query, fmt.Errorf("%w: comparison window must end at or before start", ErrInvalidInput)
+	}
+
 	if query.Limit == 0 {
 		query.Limit = maxPerformanceRows
 	}
@@ -438,9 +474,66 @@ func (p *Performance) normalize(ctx context.Context, query model.PerformanceQuer
 	return query, nil
 }
 
+// validateRouteFilters checks the HTTP route dimensions of a query.
+func validateRouteFilters(query model.PerformanceQuery) error {
+	if query.RouteFamily != "" && !routeFamilyPattern.MatchString(query.RouteFamily) {
+		return fmt.Errorf("%w: invalid route family", ErrInvalidInput)
+	}
+
+	if query.Method != "" && !performanceMethods[query.Method] {
+		return fmt.Errorf("%w: invalid method", ErrInvalidInput)
+	}
+
+	if query.Method != "" && query.BrowserKind != "" {
+		return fmt.Errorf("%w: method and browser kind cannot be combined", ErrInvalidInput)
+	}
+
+	switch query.GroupBy {
+	case "":
+		return nil
+	case model.PerformanceGroupUpstream:
+		if query.RouteFamily == "" || (query.Method == "" && query.BrowserKind == "") {
+			return fmt.Errorf("%w: grouping by upstream needs one route", ErrInvalidInput)
+		}
+
+		return nil
+	default:
+		return fmt.Errorf("%w: invalid grouping", ErrInvalidInput)
+	}
+}
+
+// comparisonQuery moves a normalized query to its comparison window, which has
+// the same length as the selected one.
+func comparisonQuery(query model.PerformanceQuery) model.PerformanceQuery {
+	duration := query.End.Sub(query.Start)
+
+	start := query.CompareStart.UTC()
+	if query.CompareStart.IsZero() {
+		start = query.Start.Add(-duration)
+	}
+
+	query.Start, query.End = start, start.Add(duration)
+
+	return query
+}
+
+// httpTotals sums the whole window by method, route and upstream.
+func (p *Performance) httpTotals(ctx context.Context, query model.PerformanceQuery) ([]model.HTTPMetricBucket, error) {
+	sum := p.store.SumHTTP
+	if query.Resolution == model.PerformanceResolutionHour {
+		sum = p.store.SumHTTPHourly
+	}
+
+	rows, err := sum(ctx, httpRange(query, 0))
+	if err != nil {
+		return nil, fmt.Errorf("loading HTTP performance: %w", err)
+	}
+
+	return rows, nil
+}
+
 func (p *Performance) httpBuckets(ctx context.Context, query model.PerformanceQuery) ([]model.HTTPMetricBucket, error) {
-	rangeQuery := performanceRange(query, 10000)
-	rangeQuery.BrowserKind = query.BrowserKind
+	rangeQuery := httpRange(query, 10000)
 	var rows []model.HTTPMetricBucket
 	var err error
 	if query.Resolution == model.PerformanceResolutionHour {
@@ -451,16 +544,15 @@ func (p *Performance) httpBuckets(ctx context.Context, query model.PerformanceQu
 	if err != nil {
 		return nil, fmt.Errorf("loading HTTP performance: %w", err)
 	}
-	if query.RouteFamily == "" {
-		return rows, nil
-	}
-	filtered := make([]model.HTTPMetricBucket, 0, len(rows))
-	for _, row := range rows {
-		if row.RouteFamily == query.RouteFamily {
-			filtered = append(filtered, row)
-		}
-	}
-	return filtered, nil
+
+	return rows, nil
+}
+
+func httpRange(query model.PerformanceQuery, limit int) model.PerformanceRange {
+	result := performanceRange(query, limit)
+	result.BrowserKind, result.Method, result.RouteFamily = query.BrowserKind, query.Method, query.RouteFamily
+
+	return result
 }
 
 func performanceRange(query model.PerformanceQuery, limit int) model.PerformanceRange {
@@ -470,40 +562,67 @@ func performanceRange(query model.PerformanceQuery, limit int) model.Performance
 func summarizeHTTP(rows []model.HTTPMetricBucket) PerformanceSnapshot {
 	var result PerformanceSnapshot
 	var histogram model.HTTPHistogram
+
+	var upstreamCount, bytesSent int64
+
+	var upstreamMS, headerMS float64
+
 	for _, row := range rows {
 		result.RequestCount += row.RequestCount
 		result.ErrorCount += row.ErrorCount
 		result.AverageMS += row.DurationTotalMS
+		bytesSent += row.BytesSent
 		histogram.Merge(row.Histogram)
+
+		if row.Upstream != model.UpstreamNone {
+			upstreamCount += row.RequestCount
+			upstreamMS += row.UpstreamResponseTotalMS
+			headerMS += row.UpstreamHeaderTotalMS
+		}
 	}
+
 	if result.RequestCount > 0 {
 		result.AverageMS /= float64(result.RequestCount)
+		result.AverageResponseBytes = float64(bytesSent) / float64(result.RequestCount)
 	}
+
+	if upstreamCount > 0 {
+		upstreamMS /= float64(upstreamCount)
+		headerMS /= float64(upstreamCount)
+		result.AverageUpstreamMS, result.AverageHeaderMS = &upstreamMS, &headerMS
+	}
+
 	result.ErrorRate = percent(result.ErrorCount, result.RequestCount)
-	result.P50MS = histogramPercentile(histogram, 0.50)
-	result.P95MS = histogramPercentile(histogram, 0.95)
-	result.P99MS = histogramPercentile(histogram, 0.99)
+	result.Over5SCount = histogram.Counts[len(histogram.Counts)-1]
+	result.P50MS, result.P50Above5S = histogramPercentile(histogram, 0.50)
+	result.P95MS, result.P95Above5S = histogramPercentile(histogram, 0.95)
+	result.P99MS, result.P99Above5S = histogramPercentile(histogram, 0.99)
+
 	return result
 }
 
-func histogramPercentile(histogram model.HTTPHistogram, quantile float64) float64 {
+// histogramPercentile returns the upper bound of the bucket holding the
+// quantile. The second result is true when that bucket is the open-ended last
+// one, where the value is only a lower bound.
+func histogramPercentile(histogram model.HTTPHistogram, quantile float64) (float64, bool) {
 	var total int64
 	for _, count := range histogram.Counts {
 		total += count
 	}
 	if total == 0 {
-		return 0
+		return 0, false
 	}
 	target := int64(math.Ceil(float64(total) * quantile))
-	bounds := [...]float64{10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 5000}
+	bounds := [...]float64{10, 25, 50, 100, 250, 500, 1000, 2500, 5000}
 	var seen int64
-	for index, count := range histogram.Counts {
-		seen += count
+	for index, bound := range bounds {
+		seen += histogram.Counts[index]
 		if seen >= target {
-			return bounds[index]
+			return bound, false
 		}
 	}
-	return bounds[len(bounds)-1]
+
+	return bounds[len(bounds)-1], true
 }
 
 func percent(part, whole int64) float64 {
@@ -532,10 +651,20 @@ func rankAnomalies(current, previous PerformanceSnapshot) []PerformanceAnomaly {
 	return result
 }
 
-func groupRoutes(rows []model.HTTPMetricBucket) map[string][]model.HTTPMetricBucket {
-	result := map[string][]model.HTTPMetricBucket{}
+type routeKey struct {
+	method   string
+	family   string
+	upstream string
+}
+
+func groupRoutes(rows []model.HTTPMetricBucket, byUpstream bool) map[routeKey][]model.HTTPMetricBucket {
+	result := map[routeKey][]model.HTTPMetricBucket{}
 	for _, row := range rows {
-		key := row.Method + "\x1f" + row.RouteFamily
+		key := routeKey{method: row.Method, family: row.RouteFamily}
+		if byUpstream {
+			key.upstream = row.Upstream
+		}
+
 		result[key] = append(result[key], row)
 	}
 	return result
@@ -554,6 +683,9 @@ func sortRoutes(rows []PerformanceRoute, sortField string) {
 			}
 			return rows[i].RouteFamily < rows[j].RouteFamily
 		default:
+			if rows[i].P95MS == rows[j].P95MS {
+				return rows[i].P95Above5S && !rows[j].P95Above5S
+			}
 			return rows[i].P95MS > rows[j].P95MS
 		}
 	})

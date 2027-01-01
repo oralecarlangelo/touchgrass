@@ -72,7 +72,9 @@ func testSampler(t *testing.T, lister StatsLister) (*Sampler, *store.DB) {
 		SDKLogs:       store.NewSDKLogStore(db),
 		Fleet:         store.NewFleetStore(db),
 		Audit:         NewAudit(store.NewServiceStore(db), store.NewAuditStore(db)),
-		Interval:      5 * time.Millisecond,
+		// Samples count as fresh for two intervals; a slow machine must not
+		// age them out between the insert and the evaluation.
+		Interval: time.Minute,
 		Retention: Retention{
 			Metrics: time.Hour, Notifications: time.Hour, Deploys: time.Hour, Errors: time.Hour, Logs: time.Hour,
 			SDKLogs: time.Hour,
@@ -134,7 +136,11 @@ func TestSampleCollects(t *testing.T) {
 	}
 
 	if len(fe) != 1 {
-		t.Errorf("tn-fe samples = %d, want 1 (unrelated container ignored)", len(fe))
+		t.Fatalf("tn-fe samples = %d, want 1 (unrelated container ignored)", len(fe))
+	}
+
+	if !fe[0].SampledAt.Equal(got.SampledAt) {
+		t.Error("managed samples from one cycle must share one timestamp")
 	}
 }
 

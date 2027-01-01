@@ -833,3 +833,45 @@ func TestTailManagedSharesOneSnapshotPerContainer(t *testing.T) {
 		lister.lines[container.ID] = append(lister.lines[container.ID], lister.lines[container.ID][0])
 	}
 }
+
+func TestLogTailFailurePreservesLastSuccess(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	lister := &fakeLogLister{
+		containers: []docker.Container{testLogContainer()},
+		lines:      map[string][]docker.LogLine{testBlueContainerID: scriptLines(time.Now().Add(-time.Minute), 2)},
+	}
+	collector, db := testLogCollector(t, lister, 1000)
+	poll := func() model.CollectorCursor {
+		t.Helper()
+
+		if err := collector.collect(ctx); err != nil {
+			t.Fatal(err)
+		}
+
+		cur, err := store.NewCursorStore(db).Get(ctx, logCursorSource(testBlueContainerID))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return cur
+	}
+	first := poll()
+
+	clear(collector.cursors)
+
+	lister.logsErr = errors.New("private daemon details")
+
+	failed := poll()
+	if failed.LastError != "tail_failed" || !failed.LastSuccessAt.Equal(first.LastSuccessAt) || !failed.LastRecordedAt.Equal(first.LastRecordedAt) || failed.Offset != first.Offset {
+		t.Fatal("failed tail must preserve successful checkpoint and expose only an error category")
+	}
+
+	lister.logsErr = nil
+
+	quiet := poll()
+	if quiet.LastError != "" || !quiet.LastSuccessAt.After(first.LastSuccessAt) || !quiet.LastRecordedAt.Equal(first.LastRecordedAt) {
+		t.Fatal("successful quiet poll should clear the failure and keep the log position")
+	}
+}

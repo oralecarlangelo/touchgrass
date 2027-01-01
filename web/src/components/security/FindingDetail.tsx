@@ -18,7 +18,7 @@ import {
 } from '@/components/ui/select';
 import type { SecurityFinding } from '@/lib/api.ts';
 import { securityRuleLabel } from '@/lib/notification-presentation.ts';
-import { findingCollector, recommendedResponse, severityLabel } from '@/lib/security.ts';
+import { findingCollector, inventoryLabels, recommendedResponse, severityLabel } from '@/lib/security.ts';
 import { formatTime } from '@/lib/format.ts';
 
 const statusPresentation = {
@@ -94,7 +94,10 @@ export default function FindingDetail({
             <CardDescription className="leading-relaxed">{recommendedResponse(finding)}</CardDescription>
           </CardHeader>
           <CardContent className="space-y-3 text-sm">
-            {collector === null ? (
+            {finding.inventory_match === 'unmatched' && (
+              <p>Check the original container ID against deployment history. A replacement can reuse its name while the earlier finding stays open.</p>
+            )}
+            {finding.inventory_match === 'external' ? <p>{finding.container_id}</p> : collector === null ? (
               <Button
                 variant="outline"
                 className="h-auto max-w-full justify-start whitespace-normal py-1.5 text-left"
@@ -106,6 +109,9 @@ export default function FindingDetail({
               </Button>
             ) : <p className="font-medium">{collector}</p>}
             <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2">
+              {finding.inventory_match && <><dt className="text-muted-foreground">Inventory</dt><dd>{inventoryLabels[finding.inventory_match]}</dd></>}
+              <dt className="text-muted-foreground">In-app alert</dt>
+              <dd>{finding.notification_status === 'delivered' ? 'Recorded' : finding.notification_status === 'degraded' ? 'Failed to record' : 'No record'}</dd>
               <dt className="text-muted-foreground">Category</dt><dd className="capitalize">{finding.category}</dd>
               <dt className="text-muted-foreground">Confidence</dt><dd className="capitalize">{finding.confidence}</dd>
               <dt className="text-muted-foreground">First seen</dt><dd>{formatTime(finding.opened_at)}</dd>

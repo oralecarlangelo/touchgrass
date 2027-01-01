@@ -53,7 +53,7 @@ func TestStoragePartGaps(t *testing.T) {
 
 				guard := newRequestGuard(requestGuardConfig{MaxConcurrent: 1, FailureLimit: 10})
 
-				usage, err := collectStorageParts(ctx, guard, engine, StoragePartTimeout)
+				usage, err := (&Client{storageGuard: guard}).collectStorageParts(ctx, engine, StoragePartTimeout, nil)
 				if !slices.EqualFunc(engine.starts, want, time.Time.Equal) {
 					t.Fatalf("starts = %v, want %v", engine.starts, want)
 				}
@@ -98,7 +98,7 @@ func TestStoragePartGapCancellation(t *testing.T) {
 		done := make(chan error, 1)
 
 		go func() {
-			_, err := collectStorageParts(ctx, guard, engine, StoragePartTimeout)
+			_, err := (&Client{storageGuard: guard}).collectStorageParts(ctx, engine, StoragePartTimeout, nil)
 			done <- err
 		}()
 

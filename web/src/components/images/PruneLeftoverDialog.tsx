@@ -9,10 +9,10 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { pruneImages } from '@/lib/api.ts';
-import { formatBytes } from '@/lib/format.ts';
-import { useImageAction, type ImageDialogProps } from './use-image-action.ts';
+import { formatBinaryBytes } from '@/lib/format.ts';
+import { closeAutoFocus, useImageAction, type ImageDialogProps } from './use-image-action.ts';
 
-export const leftoverExplanation = 'Leftovers are old image layers no longer named by anything.';
+export const leftoverExplanation = 'Review unused, untagged images.';
 
 export default function PruneLeftoverDialog({
   count,
@@ -21,6 +21,7 @@ export default function PruneLeftoverDialog({
   onOpenChange,
   onDone,
   onUnauthorized,
+  returnFocus,
 }: ImageDialogProps & { count: number; bytes: number }) {
   const action = useImageAction(onUnauthorized);
 
@@ -28,21 +29,26 @@ export default function PruneLeftoverDialog({
     let message = '';
     const ok = await action.run(async () => {
       const result = await pruneImages();
-      message = `Cleared ${result.deleted} leftover${result.deleted === 1 ? '' : 's'}, freeing ${formatBytes(result.reclaimed_bytes)}.`;
+      message = `Cleared ${result.deleted} leftover${result.deleted === 1 ? '' : 's'}, freeing ${formatBinaryBytes(result.reclaimed_bytes)}.`;
     });
     if (ok) onDone(message);
   }
 
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next) action.setError(null); onOpenChange(next); }}>
-      <DialogContent>
+      <DialogContent onCloseAutoFocus={closeAutoFocus(returnFocus)}>
         <DialogHeader>
           <DialogTitle>Clear leftovers?</DialogTitle>
           <DialogDescription>
-            {leftoverExplanation} This removes {count} leftover{count === 1 ? '' : 's'} (about {formatBytes(bytes)};
-            the space actually freed may be less because images share parts). Named images are not touched.
-            This can&apos;t be undone.
+            Docker will remove unused, untagged images. This can&apos;t be undone.
           </DialogDescription>
+          <div className="grid grid-cols-2 gap-3 rounded-lg bg-muted p-3 text-left text-xs text-muted-foreground">
+            <div>Last count<strong className="block text-lg text-foreground">{count} {count === 1 ? 'image' : 'images'}</strong></div>
+            <div>Logical size<strong className="block text-lg text-foreground">{formatBinaryBytes(bytes)}</strong></div>
+          </div>
+          <p className="text-sm text-muted-foreground">
+            Docker rechecks images at cleanup. Shared layers can reduce the space freed.
+          </p>
         </DialogHeader>
         {action.error !== null && (
           <Alert variant="destructive">

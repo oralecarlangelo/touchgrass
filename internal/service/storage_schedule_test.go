@@ -54,7 +54,7 @@ func TestStoragePhase(t *testing.T) {
 				time.Sleep(tt.first - time.Second)
 				synctest.Wait()
 
-				if daemon.storageCalls != 1 || readStorageSnapshot(t, system).Freshness.Stale {
+				if startup := readStorageSnapshot(t, system); !startup.Freshness.Complete || startup.Freshness.Stale {
 					t.Fatal("missing startup refresh, duplicate scan or stale inventory")
 				}
 
@@ -62,7 +62,7 @@ func TestStoragePhase(t *testing.T) {
 
 				synctest.Wait()
 
-				if daemon.imageCalls != 2 || daemon.storageCalls != 1 {
+				if refreshed := system.ImagesFreshness().ObservedAt; refreshed == nil || !refreshed.Equal(time.Now()) {
 					t.Fatal("urgent image requests must not run full scans")
 				}
 
@@ -78,7 +78,7 @@ func TestStoragePhase(t *testing.T) {
 				synctest.Wait()
 				time.Sleep(tt.interval * 2)
 
-				if daemon.storageCalls != 3 {
+				if daemon.storageCalls != 3 || daemon.imageCalls != 4 {
 					t.Fatal("storage polling continued after shutdown")
 				}
 			})

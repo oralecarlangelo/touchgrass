@@ -17,6 +17,7 @@ import (
 
 // Image audit verbs recorded under model.AuditImageAction.
 const (
+	imageActionPrune  = "prune"
 	imageActionDelete = "delete"
 	imageActionTag    = "tag"
 	imageActionUntag  = "untag"
@@ -37,9 +38,10 @@ type tagImageRequest struct {
 
 // imageAuditDetail is the JSON detail of one image audit entry.
 type imageAuditDetail struct {
-	Action string `json:"action"`
-	Image  string `json:"image"`
-	Tag    string `json:"tag,omitempty"`
+	Action string                `json:"action"`
+	Image  string                `json:"image,omitempty"`
+	Prune  *model.ImagePruneView `json:"prune,omitempty"`
+	Tag    string                `json:"tag,omitempty"`
 }
 
 // parseImageQuery reads the list query; the error text is user-facing.

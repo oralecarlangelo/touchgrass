@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"maps"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/client"
@@ -46,9 +48,11 @@ type Lister interface {
 
 // Client queries the local Docker daemon.
 type Client struct {
-	cli          *client.Client
-	guard        *requestGuard
-	storageGuard *requestGuard
+	cli              *client.Client
+	guard            *requestGuard
+	storageGuard     *requestGuard
+	cacheBudgetBytes int64
+	volumeRetryAt    atomic.Pointer[time.Time]
 }
 
 // New builds a Client from the standard Docker environment.

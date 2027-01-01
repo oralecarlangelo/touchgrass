@@ -93,7 +93,7 @@ func TestStorageCancellationAndPartial(t *testing.T) {
 	reader := pacedStorage{storageEngine: engine}
 	guard := newRequestGuard(requestGuardConfig{MaxConcurrent: 1})
 
-	usage, err := collectStorageParts(t.Context(), guard, reader, StoragePartTimeout)
+	usage, err := (&Client{storageGuard: guard}).collectStorageParts(t.Context(), reader, StoragePartTimeout, nil)
 	if err == nil || len(usage.Missing) != 1 || usage.Missing[0] != StoragePartContainers || len(engine.calls) != 3 {
 		t.Fatal("missing container must only invalidate container storage")
 	}

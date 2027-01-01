@@ -258,7 +258,7 @@ Set TOUCHGRASS_DEVELOPER_MANIFEST to a root-managed JSON file readable by Touchg
 }
 ```
 
-Publish only approved names and categories. Never include a value or raw environment dump. The owner updates ObservedAt in Unix seconds from a real observation and Revision when configuration changes. A missing, future or older-than-five-minute observation cannot establish presence. Build entries must be explicitly public. Runtime entries may be public, internal or secret. Omit Entries for log-only services. Containers enables stdout and stderr counts and timestamps only. The deployment owner remains responsible for the actual configuration, including on managed installations.
+Publish only approved names and categories. Never include a value or raw environment dump. The owner updates ObservedAt in Unix seconds from a real observation and Revision when configuration changes. A missing, future or older-than-five-minute observation cannot establish presence. Build entries must be explicitly public. Runtime entries may be public, internal or secret. Omit Entries for log-only services. Containers enables stdout and stderr counts and timestamps. A combined log and diagnostics grant also enables numeric workload aggregates. The deployment owner remains responsible for the actual configuration, including on managed installations.
 
 Select one service, then **New grant**. Enter a purpose and existing username, choose explicit services in that environment, permissions and lifetime (default seven days, maximum 30). The user and issuer must remain authorized. Granting proposals requires environment metadata and staging rights. Save the displayed credential once. Rotate to invalidate it immediately without extending expiry. Revoke to terminate access. History shows the last 100 actions from a 30-day window.
 
@@ -312,6 +312,16 @@ ssh -N -o ExitOnForwardFailure=yes -L "$HOME/.config/touchgrass/tools.sock:127.0
 ```
 
 Replace HOST with the approved SSH target. Keep the tunnel running. In a second terminal run `touchgrass-mcp --check`, then `codex mcp add touchgrass -- "$HOME/.local/bin/touchgrass-mcp"` in a client supporting MCP. Start a fresh session. For a missing socket reconnect the tunnel. Remove a stale socket only after verifying its tunnel stopped. For a denial check scope, account status, time range, expiry and the 60-call per minute limit. Retry a proposal with the same idempotency key and identical fields.
+
+### Service performance diagnostics
+
+Upgrade the server and local bridge together. In **API keys → Developer access → New grant**, an administrator selects the subject, environment, services and expiry, then checks **Read performance and deployment summaries** and reviews the grant. Existing grants keep their permissions. For a read-only diagnostics grant, clear **Read sanitized logs** and leave environment permissions off. To include numeric job and log aggregates, also approve log access and set `Containers` to true on each eligible service in the private manifest.
+
+Use **Connect MCP** to pair the new grant with its verified installation using the private socket instructions above. Keep the generated tool list scoped to the approved task. For diagnostics, `list_services` and `diagnose_service` suffice. Supply the token only at the local hidden prompt. To remove access, revoke the grant.
+
+Call `diagnose_service` with one explicit `service` from `list_services`. Optional `after` and `before` are RFC3339 timestamps. The default is the last 15 minutes, with a maximum of 24 hours. The start is inclusive and the end exclusive. Each call checks the issuer, subject and service scope and records the window in grant history.
+
+The report groups observations into at most 61 UTC buckets. CPU and memory peaks are per container sample, with 100% CPU representing one core. Deployment markers count recorded deployments and failures. HTTP, database and log buckets use their own start times and the grant environment. PostgreSQL connections are peaks and Redis evictions are deltas. HTTP anomalies compare the preceding equal window. Missing fields indicate unavailable evidence. Check `capped_sources` and `workload.partial` and narrow the window if needed. Correlation alone cannot establish causation. The report excludes raw log lines, SQL, deployment notes and credentials.
 
 ### Optional diagnostics for SDK logs
 

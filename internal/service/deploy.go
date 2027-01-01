@@ -363,7 +363,7 @@ func (in *Inventory) recreateView(
 		HealthProbe:           observation.detail,
 		ObserveOnly:           machineTarget(cfg),
 		Colors:                []model.ColorView{},
-		Containers:            matchContainers(def, []string{cfg.Service}, containers),
+		Containers:            matchContainers(def, observedNames(def, cfg.Service), containers),
 	}, nil
 }
 

@@ -9,7 +9,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { ApiError, deleteImage, type ImageView } from '@/lib/api.ts';
-import { formatBytes } from '@/lib/format.ts';
+import { formatBinaryBytes } from '@/lib/format.ts';
 import { closeAutoFocus, imageLabel, useImageAction, type ImageDialogProps } from './use-image-action.ts';
 
 export default function DeleteImageDialog({
@@ -47,7 +47,7 @@ export default function DeleteImageDialog({
           <DialogTitle>Delete this image?</DialogTitle>
           <DialogDescription>
             <span className="font-mono break-all">{name}</span>
-            {image !== null && <> will be removed from this server, freeing up to {formatBytes(image.size_bytes)}.</>}
+            {image !== null && <> will be removed from this server, freeing up to {formatBinaryBytes(image.size_bytes)}.</>}
             {' '}This can&apos;t be undone.
           </DialogDescription>
         </DialogHeader>

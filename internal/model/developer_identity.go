@@ -8,6 +8,7 @@ type DeveloperIdentity struct {
 	Services    []string
 	Expires     int64
 	Logs        bool
+	Diagnostics bool
 	Metadata    bool
 	Propose     bool
 }

@@ -406,8 +406,8 @@ func TestRouteTableIsConsistent(t *testing.T) {
 		}
 	}
 
-	if len(seen) != 123 {
-		t.Errorf("route table has %d routes, want 123", len(seen))
+	if len(seen) != 124 {
+		t.Errorf("route table has %d routes, want 124", len(seen))
 	}
 }
 

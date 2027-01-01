@@ -18,6 +18,8 @@ import (
 const (
 	defaultListLimit = 100
 	maxListLimit     = 1000
+	// MaxMetricSamples accommodates 24 hours of 30-second samples for three containers.
+	MaxMetricSamples = 10000
 )
 
 // StatsLister is the docker surface the sampler needs.
@@ -87,11 +89,13 @@ type Sampler struct {
 	spikes               map[int64]map[int64]bool
 	cpuMu                sync.Mutex
 	cpuLast              *cpuSample
+	capacity             capacityCache
 }
 
 // breachState tracks one rule's ongoing breach episode.
 type breachState struct {
 	start time.Time
+	last  time.Time
 	fired bool
 }
 
@@ -162,12 +166,11 @@ func (s *Sampler) sample(ctx context.Context) {
 	// helper remains for focused compatibility tests, but is not scheduled.
 }
 
-// collect records one sample per managed container, then the fleet and
-// host samples.
+// collect records host telemetry first, then managed and fleet samples.
 func (s *Sampler) collect(ctx context.Context) error {
+	// Host telemetry remains available even when listing containers fails.
+	s.sampleHost(ctx, time.Now().UTC())
 	if s.disableDockerPolling {
-		s.sampleHost(ctx, time.Now().UTC())
-
 		return nil
 	}
 
@@ -183,7 +186,7 @@ func (s *Sampler) collect(ctx context.Context) error {
 
 	owners := make(map[string][]string, len(containers))
 	for _, def := range defs {
-		names, err := serviceNames(def)
+		names, err := observedServices(def)
 		if err != nil {
 			return err
 		}
@@ -201,6 +204,8 @@ func (s *Sampler) collect(ctx context.Context) error {
 	}
 
 	statsByID := s.collectContainerStats(ctx, containers, owners)
+	// Charts group containers by the timestamp of the sampling cycle.
+	sampledAt := time.Now().UTC()
 	metrics := []model.Metric{}
 
 	for _, c := range containers {
@@ -210,7 +215,9 @@ func (s *Sampler) collect(ctx context.Context) error {
 		}
 
 		for _, id := range owners[c.ID] {
-			metrics = append(metrics, buildMetric(id, c, stats))
+			metric := buildMetric(id, c, stats)
+			metric.SampledAt = sampledAt
+			metrics = append(metrics, metric)
 		}
 	}
 
@@ -220,7 +227,7 @@ func (s *Sampler) collect(ctx context.Context) error {
 		s.logger.Warn("metric insert failed", "samples", len(metrics), "error", err)
 	}
 
-	s.sampleFleet(ctx, owners, containers, statsByID, time.Now())
+	s.sampleFleet(ctx, owners, containers, statsByID, sampledAt)
 
 	return nil
 }
@@ -283,7 +290,6 @@ func buildMetric(serviceID string, c docker.Container, stats docker.Stats) model
 	return model.Metric{
 		ServiceID:     serviceID,
 		ContainerName: c.Name,
-		SampledAt:     time.Now(),
 		CPUPercent:    stats.CPUPercent,
 		MemBytes:      stats.MemBytes,
 		MemLimit:      stats.MemLimit,
@@ -320,18 +326,35 @@ func (s *Sampler) evaluateRule(ctx context.Context, rule model.AlertRule) error 
 		return fmt.Errorf("loading latest metrics: %w", err)
 	}
 
+	// Only observations advance a resource episode. A healthy sibling's
+	// timestamp cannot make an older high sample count as another breach.
 	now := time.Now()
-	breaching := false
 
+	var high, healthy time.Time
 	for _, sample := range latest {
-		if metricValue(rule.Metric, sample) > rule.Threshold {
-			breaching = true
+		age := now.Sub(sample.SampledAt)
+		if age < 0 || age > 2*s.interval || (rule.Metric == model.MetricMem && sample.MemLimit == 0) {
+			continue
+		}
 
-			break
+		if metricValue(rule.Metric, sample) > rule.Threshold {
+			if sample.SampledAt.After(high) {
+				high = sample.SampledAt
+			}
+		} else if sample.SampledAt.After(healthy) {
+			healthy = sample.SampledAt
 		}
 	}
 
-	return s.evaluateThreshold(ctx, rule, breaching, now)
+	if !high.IsZero() {
+		return s.evaluateThreshold(ctx, rule, true, high)
+	}
+
+	if healthy.IsZero() {
+		return nil
+	}
+
+	return s.evaluateThreshold(ctx, rule, false, healthy)
 }
 
 func (s *Sampler) evaluateThreshold(ctx context.Context, rule model.AlertRule, breaching bool, now time.Time) error {
@@ -339,17 +362,26 @@ func (s *Sampler) evaluateThreshold(ctx context.Context, rule model.AlertRule, b
 	state := s.breaches[rule.ID]
 	s.mutex.Unlock()
 
+	if !now.After(state.last) {
+		return nil
+	}
+
 	if !breaching {
 		s.mutex.Lock()
-		delete(s.breaches, rule.ID)
+		s.breaches[rule.ID] = breachState{last: now}
 		s.mutex.Unlock()
 
 		return nil
 	}
 
-	if state.start.IsZero() {
+	// A collection gap breaks a pending duration. An already-fired episode
+	// stays latched until a fresh recovery, even across an outage.
+	gap := !isPerformanceMetric(rule.Metric) && now.Sub(state.last) >= 2*s.interval
+	if state.start.IsZero() || (gap && !state.fired) {
 		state.start = now
 	}
+
+	state.last = now
 
 	if !state.fired && now.Sub(state.start) >= time.Duration(rule.DurationSecs)*time.Second {
 		if err := s.fire(ctx, rule, now); err != nil {
@@ -472,7 +504,11 @@ func (s *Sampler) Metrics(
 		return nil, err
 	}
 
-	return s.metrics.ListByService(ctx, serviceID, since, clampLimit(limit))
+	if limit <= 0 {
+		limit = defaultListLimit
+	}
+
+	return s.metrics.ListByService(ctx, serviceID, since, min(limit, MaxMetricSamples))
 }
 
 // Rules returns alert rules for a service.

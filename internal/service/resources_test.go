@@ -134,7 +134,11 @@ func TestSampleCollects(t *testing.T) {
 	}
 
 	if len(fe) != 1 {
-		t.Errorf("tn-fe samples = %d, want 1 (unrelated container ignored)", len(fe))
+		t.Fatalf("tn-fe samples = %d, want 1 (unrelated container ignored)", len(fe))
+	}
+
+	if !fe[0].SampledAt.Equal(got.SampledAt) {
+		t.Error("managed samples from one cycle must share one timestamp")
 	}
 }
 

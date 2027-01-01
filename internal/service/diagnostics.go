@@ -18,33 +18,36 @@ import (
 
 // DiagnosticsConfig supplies local sources. The inventory is already reconciled by the fleet loop.
 type DiagnosticsConfig struct {
-	Settings  config.Diagnostics
-	DB        *store.DB
-	Inventory *FleetInventory
-	Audit     *Audit
-	ServiceID string
-	Busy      func(string) bool
-	Logger    *slog.Logger
+	Settings       config.Diagnostics
+	MetricInterval time.Duration
+	LogInterval    time.Duration
+	DB             *store.DB
+	Inventory      *FleetInventory
+	Audit          *Audit
+	ServiceID      string
+	Busy           func(string) bool
+	Logger         *slog.Logger
 }
 
 // Diagnostics collects local resource counters independently from Docker.
 type Diagnostics struct {
-	cfg     DiagnosticsConfig
-	sampler *procstats.Sampler
-	cpu     func() (cpuSample, bool)
-	leader  func(string) (string, error)
-	gen     func(string) (string, error)
-	ready   func(context.Context, string) error
-	capture func(context.Context, string, string) ([]model.ProfileStack, error)
-	jobs    chan *captureJob
-	mu      sync.Mutex
-	history []*captureJob
+	cfg      DiagnosticsConfig
+	sampler  *procstats.Sampler
+	cpu      func() (cpuSample, bool)
+	leader   func(string) (string, error)
+	gen      func(string) (string, error)
+	ready    func(context.Context, string) error
+	capture  func(context.Context, string, string) ([]model.ProfileStack, error)
+	jobs     chan *captureJob
+	mu       sync.Mutex
+	history  []*captureJob
+	coverage map[string]gapState
 }
 
 // NewDiagnostics builds an idle collector without accessing the host.
 func NewDiagnostics(cfg DiagnosticsConfig) *Diagnostics {
 	return &Diagnostics{
-		cfg: cfg, cpu: readProfileCPU, leader: procstats.Leader, sampler: procstats.New(), gen: procstats.Generation, ready: profiler.Ready,
+		cfg: cfg, coverage: map[string]gapState{}, cpu: readProfileCPU, leader: procstats.Leader, sampler: procstats.New(), gen: procstats.Generation, ready: profiler.Ready,
 		capture: profiler.Capture, jobs: make(chan *captureJob),
 	}
 }
@@ -85,6 +88,10 @@ func (d *Diagnostics) collect(parent context.Context) {
 	if err != nil {
 		d.cfg.Logger.Warn("resource inventory unavailable", "error", err)
 		return
+	}
+
+	if d.cfg.Settings.Notify {
+		d.checkCoverage(ctx, instances, time.Now().UTC())
 	}
 
 	ids := make([]string, 0, len(instances))

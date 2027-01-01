@@ -30,6 +30,7 @@ type Config struct {
 	Diagnostics     *service.Diagnostics
 	Developer       *service.Developer
 	ClusterFile     string
+	HostCheckFile   string
 	Objects         *objectstore.Client
 	ObjectStorePath string
 	Addr            string
@@ -67,6 +68,7 @@ type Server struct {
 	diagnostics     *service.Diagnostics
 	developer       *service.Developer
 	clusterFile     string
+	hostCheckFile   string
 	objects         *objectstore.Client
 	objectsMu       sync.RWMutex
 	objectSetupMu   sync.Mutex
@@ -133,6 +135,7 @@ func New(cfg Config) *Server {
 		sdkLogs:         cfg.SDKLogs,
 		system:          cfg.System,
 		clusterFile:     cfg.ClusterFile,
+		hostCheckFile:   cfg.HostCheckFile,
 		machines:        cfg.Machines,
 		database:        cfg.Database,
 		onboarding:      cfg.Onboarding,

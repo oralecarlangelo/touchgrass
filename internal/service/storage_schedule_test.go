@@ -127,7 +127,7 @@ func TestStorageDelayedTick(t *testing.T) {
 
 		cancel()
 		synctest.Wait()
-		time.Sleep(10*time.Minute + time.Second)
+		time.Sleep(system.storageMaxAge + time.Second)
 
 		if !readStorageSnapshot(t, system).Freshness.Stale || !system.ImagesFreshness().Stale {
 			t.Fatal("expired snapshots must be stale")

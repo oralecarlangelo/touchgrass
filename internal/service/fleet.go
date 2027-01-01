@@ -191,7 +191,7 @@ func ownerForDockerEvent(definitions []model.Service, event docker.Event) string
 		docker.LabelComposeProject: event.ComposeProject, docker.LabelComposeService: event.ComposeService,
 	}}
 	for _, definition := range definitions {
-		names, err := serviceNames(definition)
+		names, err := observedServices(definition)
 		if err != nil {
 			continue
 		}
@@ -213,7 +213,8 @@ const (
 	maxHistoryPoints    = 1500
 )
 
-// sampleFleet records one row per container plus one host row.
+// sampleFleet records one row per container. Managed containers carry
+// their owning service; every other container samples as unmanaged.
 func (s *Sampler) sampleFleet(
 	ctx context.Context,
 	owners map[string][]string,
@@ -253,8 +254,6 @@ func (s *Sampler) sampleFleet(
 	if err := s.fleet.InsertContainers(ctx, samples); err != nil {
 		s.logger.Warn("fleet insert failed", "samples", len(samples), "error", err)
 	}
-
-	s.sampleHost(ctx, now)
 }
 
 // sampleHost records one host row reusing the system snapshot helpers.
@@ -271,6 +270,8 @@ func (s *Sampler) sampleHost(ctx context.Context, now time.Time) {
 		DiskTotal:  diskTotal,
 		Load1:      hostLoad1(),
 	}
+
+	s.observeCapacity(ctx, sample)
 
 	if err := s.fleet.InsertHost(ctx, sample); err != nil {
 		s.logger.Warn("host sample insert failed", "error", err)

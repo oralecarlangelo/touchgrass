@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import OverviewTab from './OverviewTab.tsx';
@@ -93,6 +93,26 @@ describe('service health and requests', () => {
     await screen.findByText('No recent notifications.');
   });
 
+  it('aligns container reads with the chosen summary window and refreshes only on demand', async () => {
+    const metrics = vi.spyOn(api, 'fetchMetrics').mockResolvedValue([]);
+    const summary = vi.spyOn(api, 'fetchPerformanceSummary').mockRejectedValue(new Error('Unavailable'));
+    render(<PerformanceTab serviceId={service.id} onUnauthorized={onUnauthorized} />);
+    await screen.findByText('No recent samples for this range.');
+    for (const hours of [1, 6, 24]) {
+      if (hours !== 1) {
+        fireEvent.click(screen.getByRole('button', { name: hours + 'h' }));
+        await screen.findByText('No recent samples for this range.');
+      }
+      const index = metrics.mock.calls.length - 1;
+      const [filters = {}] = summary.mock.calls[index];
+      expect(metrics.mock.calls[index][1]).toBe(filters.start);
+      expect(Date.parse(filters.end ?? '') - Date.parse(filters.start ?? '')).toBe(hours * 3_600_000);
+      if (index > 0) expect(metrics.mock.calls[index - 1][2]?.aborted).toBe(true);
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => expect(metrics).toHaveBeenCalledTimes(4));
+  });
+
   it('keeps Overview and Performance reads scoped to the open tab and adds no polling', async () => {
     const overviewReads = stubOverviewReads();
     const metrics = vi.spyOn(api, 'fetchMetrics').mockResolvedValue([]);
@@ -118,7 +138,7 @@ describe('service health and requests', () => {
     expect(metrics).toHaveBeenCalledTimes(1);
     expect(summary).toHaveBeenCalledTimes(1);
     expect(screen.getByText('100% CPU represents one core.', { exact: false })).toBeTruthy();
-    expect(screen.getByText('No samples yet.')).toBeTruthy();
+    expect(screen.getByText('No recent samples for this range.')).toBeTruthy();
 
     vi.useFakeTimers();
     await act(async () => { await vi.advanceTimersByTimeAsync(31_000); });

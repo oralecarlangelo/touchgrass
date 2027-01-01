@@ -443,12 +443,27 @@ func (s *SecurityStore) PolicyFor(ctx context.Context, serviceID, containerID st
 	return model.SecurityPolicy{}, nil
 }
 
+// Match only immutable IDs from complete inventory. Reused names must never
+// transfer an old episode to a new container. Host events have no container.
+const inventoryMatchSQL = `CASE
+    WHEN container_id GLOB 'collector:*' THEN ''
+    WHEN container_id GLOB 'source:*' THEN 'external'
+    WHEN (SELECT complete FROM container_inventory_state WHERE singleton = 1) = 0 THEN 'unknown'
+    WHEN EXISTS (SELECT 1 FROM container_instances c WHERE c.container_id = security_findings.container_id
+        AND c.current = 1 AND c.present = 1 AND c.state = 'running') THEN 'running'
+    ELSE 'unmatched' END`
+
+const runningPrioritySQL = `status IN ('open','acknowledged') AND severity IN ('critical','high')
+    AND (` + inventoryMatchSQL + `) = 'running'`
+
+const selectSecurityFinding = `SELECT id, fingerprint, episode, container_id, rule_id, category, severity,
+    confidence, status, occurrence_count, evidence_json, opened_at, last_seen_at,
+    acknowledged_at, acknowledged_by, resolved_at, resolved_by, suppressed_until,
+    suppression_reason, suppression_actor, notification_status, ` + inventoryMatchSQL + ` AS inventory_match
+    FROM security_findings`
+
 func (s *SecurityStore) Findings(ctx context.Context, query model.SecurityFindingQuery) ([]model.SecurityFinding, error) {
-	statement := `SELECT id, fingerprint, episode, container_id, rule_id, category, severity,
-		confidence, status, occurrence_count, evidence_json, opened_at, last_seen_at,
-		acknowledged_at, acknowledged_by, resolved_at, resolved_by, suppressed_until,
-		suppression_reason, suppression_actor, notification_status
-		FROM security_findings WHERE 1 = 1`
+	statement := selectSecurityFinding + " WHERE 1 = 1"
 	args := []any{}
 	if query.Status != model.SecurityFindingStatusUnknown {
 		statement += " AND status = ?"
@@ -457,6 +472,14 @@ func (s *SecurityStore) Findings(ctx context.Context, query model.SecurityFindin
 	if query.Severity != model.SecuritySeverityUnknown {
 		statement += " AND severity = ?"
 		args = append(args, query.Severity)
+	}
+
+	if query.Inventory == "priority" {
+		statement += " AND " + runningPrioritySQL
+	} else if query.Inventory != "" {
+		statement += " AND inventory_match = ?"
+
+		args = append(args, query.Inventory)
 	}
 	if query.ContainerID != "" {
 		statement += " AND container_id = ?"
@@ -506,6 +529,8 @@ func (s *SecurityStore) Findings(ctx context.Context, query model.SecurityFindin
 func (s *SecurityStore) Summary(ctx context.Context) (model.SecuritySummary, error) {
 	var summary model.SecuritySummary
 
+	var inventoryAt sql.NullString
+
 	err := s.db.read.QueryRowContext(ctx, `SELECT
 		COALESCE(SUM(CASE WHEN status IN ('open','acknowledged') THEN 1 ELSE 0 END), 0),
 		COALESCE(SUM(CASE WHEN status IN ('open','acknowledged') AND severity = 'critical' THEN 1 ELSE 0 END), 0),
@@ -514,11 +539,20 @@ func (s *SecurityStore) Summary(ctx context.Context) (model.SecuritySummary, err
 		COALESCE(SUM(CASE WHEN container_id GLOB 'collector:*' AND status IN ('open','acknowledged') THEN 1 ELSE 0 END), 0),
 		COALESCE(SUM(CASE WHEN container_id GLOB 'collector:*' AND status IN ('open','acknowledged') AND severity = 'critical' THEN 1 ELSE 0 END), 0),
 		COALESCE(SUM(CASE WHEN container_id GLOB 'collector:*' AND status IN ('open','acknowledged') AND severity = 'high' THEN 1 ELSE 0 END), 0),
-		COALESCE(SUM(CASE WHEN container_id GLOB 'collector:*' AND status = 'suppressed' THEN 1 ELSE 0 END), 0)
+		COALESCE(SUM(CASE WHEN container_id GLOB 'collector:*' AND status = 'suppressed' THEN 1 ELSE 0 END), 0),
+		(SELECT reconciled_at FROM container_inventory_state WHERE singleton = 1),
+		(SELECT complete FROM container_inventory_state WHERE singleton = 1),
+		COUNT(*) FILTER (WHERE `+runningPrioritySQL+`)
 		FROM security_findings`).Scan(&summary.Open, &summary.Critical, &summary.High, &summary.Suppressed,
-		&summary.CollectorOpen, &summary.CollectorCritical, &summary.CollectorHigh, &summary.CollectorSuppressed)
+		&summary.CollectorOpen, &summary.CollectorCritical, &summary.CollectorHigh, &summary.CollectorSuppressed,
+		&inventoryAt, &summary.InventoryComplete, &summary.RunningPriority)
 	if err != nil {
 		return model.SecuritySummary{}, fmt.Errorf("summarizing security findings: %w", err)
+	}
+
+	summary.InventoryAt, err = parseNullTime(inventoryAt, "reconciled_at")
+	if err != nil {
+		return model.SecuritySummary{}, err
 	}
 
 	summary.Collectors, err = s.securityCollectors(ctx)
@@ -857,10 +891,8 @@ func insertSecurityAudit(ctx context.Context, execer securityAuditExecer, actor,
 }
 
 func (s *SecurityStore) findingByID(ctx context.Context, id int64) (model.SecurityFinding, error) {
-	row := s.db.read.QueryRowContext(ctx, `SELECT id, fingerprint, episode, container_id, rule_id, category, severity,
-		confidence, status, occurrence_count, evidence_json, opened_at, last_seen_at,
-		acknowledged_at, acknowledged_by, resolved_at, resolved_by, suppressed_until,
-		suppression_reason, suppression_actor, notification_status FROM security_findings WHERE id = ?`, id)
+	row := s.db.read.QueryRowContext(ctx, selectSecurityFinding+
+		` WHERE id = ?`, id)
 	return scanSecurityFinding(row)
 }
 
@@ -886,11 +918,8 @@ func findingFingerprint(containerID, ruleID, baseline string) string {
 }
 
 func findOpenFinding(ctx context.Context, tx *sql.Tx, fingerprint string) (model.SecurityFinding, bool, error) {
-	row := tx.QueryRowContext(ctx, `SELECT id, fingerprint, episode, container_id, rule_id, category, severity,
-		confidence, status, occurrence_count, evidence_json, opened_at, last_seen_at,
-		acknowledged_at, acknowledged_by, resolved_at, resolved_by, suppressed_until,
-		suppression_reason, suppression_actor, notification_status FROM security_findings
-		WHERE fingerprint = ? AND status IN ('open','acknowledged','suppressed') LIMIT 1`, fingerprint)
+	row := tx.QueryRowContext(ctx, selectSecurityFinding+
+		` WHERE fingerprint = ? AND status IN ('open','acknowledged','suppressed') LIMIT 1`, fingerprint)
 	finding, err := scanSecurityFinding(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.SecurityFinding{}, false, nil
@@ -933,7 +962,7 @@ func scanSecurityFinding(scanner securityFindingScanner) (model.SecurityFinding,
 		&finding.RuleID, &category, &severity, &confidence, &status, &finding.OccurrenceCount,
 		&evidence, &openedAt, &lastSeenAt, &acknowledgedAt, &finding.AcknowledgedBy,
 		&resolvedAt, &finding.ResolvedBy, &suppressedUntil, &finding.SuppressionReason,
-		&finding.SuppressionActor, &finding.NotificationStatus)
+		&finding.SuppressionActor, &finding.NotificationStatus, &finding.InventoryMatch)
 	if err != nil {
 		return model.SecurityFinding{}, err
 	}

@@ -4,6 +4,13 @@ export function severityRank(value: SecuritySeverity): number {
   return { low: 1, medium: 2, high: 3, critical: 4 }[value];
 }
 
+export const inventoryLabels = {
+  running: 'Running at last inventory',
+  unmatched: 'No running match',
+  unknown: 'Inventory incomplete',
+  external: 'Host event',
+};
+
 export function findingCollector(finding: SecurityFinding): string | null {
   switch (finding.container_id) {
     case 'collector:security_posture': return 'Container inspection';

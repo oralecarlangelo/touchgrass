@@ -85,6 +85,12 @@ func TestHandleMetricsErrors(t *testing.T) {
 			expectedCode:   testInvalidRequest,
 		},
 		{
+			name:           "too many samples",
+			target:         "/api/services/tn-api/metrics?limit=10001",
+			expectedStatus: nethttp.StatusBadRequest,
+			expectedCode:   testInvalidRequest,
+		},
+		{
 			name:           "bad limit",
 			target:         "/api/services/tn-api/metrics?limit=huge",
 			expectedStatus: nethttp.StatusBadRequest,
@@ -128,5 +134,47 @@ func TestHandleMetricsErrors(t *testing.T) {
 				t.Errorf("code = %q, want %q", got.Code, tt.expectedCode)
 			}
 		})
+	}
+}
+
+func TestHandleMetricsLongWindow(t *testing.T) {
+	t.Parallel()
+	server, db := fullTestServer(t)
+	now := time.Now().UTC().Truncate(time.Second)
+
+	samples := make([]model.Metric, 1100)
+	for i := range samples {
+		samples[i] = model.Metric{
+			ServiceID: testServiceAPI, ContainerName: "demo",
+			SampledAt: now.Add(-time.Duration(i) * 30 * time.Second),
+		}
+	}
+
+	if err := store.NewMetricStore(db).InsertBatch(t.Context(), samples); err != nil {
+		t.Fatal(err)
+	}
+
+	target := "/api/services/tn-api/metrics?limit=10000&since=" + samples[1050].SampledAt.Format(time.RFC3339)
+	req := httptest.NewRequestWithContext(t.Context(), nethttp.MethodGet, target, nil)
+	req.AddCookie(authCookie(t, server))
+
+	rec := httptest.NewRecorder()
+	server.handler.ServeHTTP(rec, req)
+
+	if rec.Code != nethttp.StatusOK {
+		t.Fatalf("metrics status = %d", rec.Code)
+	}
+
+	var got metricsResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(got.Metrics) != 1051 || !got.Metrics[1050].SampledAt.Equal(now) {
+		t.Fatalf("expected 1051 samples through now, got %d", len(got.Metrics))
+	}
+
+	if _, err := parseLimit("1001"); err == nil {
+		t.Fatal("other routes must retain the 1000 limit")
 	}
 }

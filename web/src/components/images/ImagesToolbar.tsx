@@ -70,9 +70,9 @@ export default function ImagesToolbar({
     <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <SearchBox value={search} onChange={onSearch} />
       <Tabs value={status} onValueChange={(value) => onStatus(value as ImageStatus)}>
-        <TabsList aria-label="Show images">
+        <TabsList className="w-full sm:w-fit" aria-label="Show images">
           {(Object.keys(statusLabels) as ImageStatus[]).map((key) => (
-            <TabsTrigger key={key} value={key}>{statusLabels[key]}</TabsTrigger>
+            <TabsTrigger className="px-1 text-xs sm:px-1.5 sm:text-sm" key={key} value={key}>{statusLabels[key]}</TabsTrigger>
           ))}
         </TabsList>
       </Tabs>

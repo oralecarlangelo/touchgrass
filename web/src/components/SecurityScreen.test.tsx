@@ -63,3 +63,31 @@ it('keeps collector incidents out of workload totals with inactive scans', () =>
   expect(view('workload')).not.toContain('>1</p>');
   expect(view('collector')).toContain('>1</p>');
 });
+
+it('keeps unmatched episodes and failed in-app alerts visible alongside inventory totals', () => {
+  const view = (complete: boolean) => renderToStaticMarkup(<SecurityScreenView
+    summary={{ ...summary, inventory_at: finding.last_seen_at, inventory_complete: complete, running_priority: 2 }}
+    findings={[{ ...finding, inventory_match: 'unmatched', notification_status: 'degraded' }]}
+    error={null} isAdmin={false} onRetry={() => undefined} onSelect={() => undefined} onCreatePolicy={() => undefined}
+  />);
+  expect(view(true)).toContain('2 active high or critical findings');
+  expect(view(true)).toContain('No running match');
+  expect(view(true)).toContain('In-app alert failed');
+  expect(view(false)).toContain('Running matches are unknown');
+  expect(view(false)).not.toContain('2 active high or critical findings');
+});
+
+it('shows only fresh aggregate counts and explains overlap', () => {
+  const view = (age: number, failed = false) => renderToStaticMarkup(<SecurityScreenView
+    summary={{ ...summary, host_check: { state: 'review', label: 'Queue review',
+      checked_at: new Date(Date.now() - age).toISOString(), counts: { retry_limit: 3 } } }}
+    summaryError={failed ? 'offline' : null}
+    findings={[]} error={null} isAdmin={false} onRetry={() => undefined} onSelect={() => undefined} onCreatePolicy={() => undefined}
+  />);
+  expect(view(0)).toContain('Queue review');
+  expect(view(0)).toContain('retry limit');
+  expect(view(0)).toContain('Counts may overlap');
+  expect(view(35 * 60_000)).toContain('Stale');
+  expect(view(35 * 60_000)).not.toContain('retry limit');
+  expect(view(0, true)).not.toContain('retry limit');
+});

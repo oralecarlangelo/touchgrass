@@ -53,9 +53,11 @@ type LogCollectorConfig struct {
 // logCursor tracks the newest kept timestamp plus the number of lines at that
 // exact boundary. It deliberately retains no raw log text.
 type logCursor struct {
-	since    string
-	maxTs    time.Time
-	boundary int64
+	lastSuccess time.Time
+	failed      bool
+	since       string
+	maxTs       time.Time
+	boundary    int64
 }
 
 // logLossCounters tracks one service's backpressure losses.
@@ -174,7 +176,7 @@ func (c *LogCollector) addDrops(ctx context.Context, serviceID string, rows int6
 
 	counters, ok := c.losses[serviceID]
 	if !ok {
-		counters = &logLossCounters{}
+		counters = c.loadLosses(ctx, serviceID)
 		c.losses[serviceID] = counters
 	}
 
@@ -189,7 +191,7 @@ func (c *LogCollector) addTruncations(ctx context.Context, serviceID string, row
 
 	counters, ok := c.losses[serviceID]
 	if !ok {
-		counters = &logLossCounters{}
+		counters = c.loadLosses(ctx, serviceID)
 		c.losses[serviceID] = counters
 	}
 
@@ -450,7 +452,7 @@ func (c *LogCollector) tailService(
 	containers []docker.Container,
 	accum *tailAccum,
 ) error {
-	names, err := serviceNames(def)
+	names, err := observedServices(def)
 	if err != nil {
 		return err
 	}
@@ -516,11 +518,13 @@ func (c *LogCollector) tailOne(
 	accum *tailAccum,
 ) tailSpan {
 	cursor := c.loadLogCursor(ctx, container.ID)
-	accum.pending[container.ID] = cursor
 
 	lines, err := c.docker.Logs(ctx, container.ID, cursor.since, maxLinesPerPoll)
 	if err != nil {
-		c.logger.Warn("container log tail failed", "container", container.Name, "error", err)
+		c.logger.Warn("container log tail failed", "container", container.Name, "error_category", "tail_failed")
+
+		cursor.failed = true
+		accum.pending[container.ID] = cursor
 
 		return tailSpan{}
 	}
@@ -545,8 +549,12 @@ func (c *LogCollector) tailOne(
 		c.logger.Info("log lines truncated", "container", container.Name, "rows", keep.truncated)
 	}
 
+	next := keep.advanced()
+	next.failed = false
+	next.lastSuccess = time.Now().UTC()
+
 	span.end = len(accum.batch)
-	accum.pending[container.ID] = keep.advanced()
+	accum.pending[container.ID] = next
 
 	return span
 }
@@ -636,20 +644,28 @@ func (c *LogCollector) loadLogCursor(ctx context.Context, containerID string) lo
 		}
 		return logCursor{}
 	}
+
+	since := ""
+	if !persisted.LastRecordedAt.IsZero() {
+		since = persisted.LastRecordedAt.UTC().Format(time.RFC3339Nano)
+	}
 	return logCursor{
-		since: persisted.LastRecordedAt.UTC().Format(time.RFC3339Nano),
+		since: since, lastSuccess: persisted.LastSuccessAt,
 		maxTs: persisted.LastRecordedAt, boundary: persisted.Offset,
 	}
 }
 
 func (c *LogCollector) persistLogCursor(ctx context.Context, containerID string, cursor logCursor) {
-	if c.cursorsStore == nil || cursor.maxTs.IsZero() {
+	if c.cursorsStore == nil {
 		return
 	}
 	now := time.Now().UTC()
 	persisted := model.CollectorCursor{
 		Source: logCursorSource(containerID), Identity: containerID,
-		Offset: cursor.boundary, LastRecordedAt: cursor.maxTs, LastSuccessAt: now, UpdatedAt: now,
+		Offset: cursor.boundary, LastRecordedAt: cursor.maxTs, LastSuccessAt: cursor.lastSuccess, UpdatedAt: now,
+	}
+	if cursor.failed {
+		persisted.LastError = "tail_failed"
 	}
 	if err := c.cursorsStore.Upsert(ctx, persisted); err != nil {
 		c.logger.Warn("persisting docker log cursor", "container", containerID, "error_category", "cursor_write_failed")

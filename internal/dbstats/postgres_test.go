@@ -179,3 +179,25 @@ func TestCounterDeltaStartsNewBaselineAfterReset(t *testing.T) {
 		t.Fatalf("initial delta = %v, %v, %v", delta, reset, valid)
 	}
 }
+
+func TestPostgresDatabaseOnlyScope(t *testing.T) {
+	t.Parallel()
+
+	runner := &stubRunner{output: "xact_commit\t12\ntg_database false\n" +
+		"connections_total\t2\ntg_activity false\ntable_seq_scan\t1\ntg_tables false\n" +
+		"index_scans\t1\ntg_indexes false\ntg_statements false\n"}
+	collector := NewPostgres(PostgresConfig{
+		Container: "pg", User: "monitor", Database: "billing", DatabaseOnly: true, Runner: runner,
+	})
+
+	snapshot, err := collector.Collect(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !strings.Contains(runner.input, "datname = current_database() AND pid <> pg_backend_pid()") ||
+		strings.Contains(runner.input, "pg_stat_wal") || strings.Contains(runner.input, "pg_stat_bgwriter") ||
+		len(snapshot.Errors) != 0 {
+		t.Fatalf("database-only scope was not enforced, errors %v", snapshot.Errors)
+	}
+}

@@ -68,6 +68,7 @@ type System struct {
 	storageMu        sync.RWMutex
 	storageRefreshMu sync.Mutex
 	imageRead        chan struct{}
+	imageFullAt      time.Time
 	images           []model.ImageView
 	imagesFreshness  model.CollectionFreshness
 	storage          model.StorageUsage
@@ -133,6 +134,10 @@ func (s *System) collectImages(ctx context.Context) ([]model.ImageView, error) {
 		return nil, err
 	}
 
+	return imageViews(images), nil
+}
+
+func imageViews(images []docker.Image) []model.ImageView {
 	views := make([]model.ImageView, 0, len(images))
 
 	for _, img := range images {
@@ -148,7 +153,7 @@ func (s *System) collectImages(ctx context.Context) ([]model.ImageView, error) {
 		})
 	}
 
-	return views, nil
+	return views
 }
 
 // PruneImages removes dangling images only and reports the result.

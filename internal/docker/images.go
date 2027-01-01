@@ -6,6 +6,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/docker/docker/api/types/filters"
 	"github.com/docker/docker/api/types/image"
@@ -136,8 +137,17 @@ func (c *Client) DaemonInfo(ctx context.Context) (DaemonInfo, error) {
 			return c.cli.Info(callCtx)
 		})
 	if err != nil {
+		c.shareImagesUntil.Store(0)
+
 		return DaemonInfo{}, fmt.Errorf("querying daemon info: %w", err)
 	}
+
+	var until int64
+	if canShareImages(info, c.cli.ClientVersion()) {
+		until = time.Now().Add(2 * time.Minute).Unix()
+	}
+
+	c.shareImagesUntil.Store(until)
 
 	return DaemonInfo{
 		ServerVersion:   info.ServerVersion,

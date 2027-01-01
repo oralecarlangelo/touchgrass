@@ -112,12 +112,22 @@ func collectStorageParts(ctx context.Context, guard *requestGuard, api diskUsage
 	missing := []string{}
 	haveLayers := false
 
+	inventory, shared := api.(*inventoryStorage)
 	for i, part := range storageParts {
-		waitStorageGap(ctx, time.Duration(len(storageParts)-i)*timeout)
+		// A shared inventory replaces the preceding list, so the first
+		// accounting call can start immediately. Keep all later gaps.
+		share := shared && part.object == types.ImageObject
+		if !share {
+			waitStorageGap(ctx, time.Duration(len(storageParts)-i)*timeout)
+		}
 
 		started := time.Now()
 
 		usage, err := part.query(ctx, guard, api, timeout)
+		if share {
+			inventory.observe(usage, err)
+		}
+
 		if err != nil {
 			failures = append(failures, StoragePartError{Part: part.name, Duration: time.Since(started), Err: err})
 			missing = append(missing, part.name)

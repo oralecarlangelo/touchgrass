@@ -111,9 +111,13 @@ func (s *System) refreshImages(ctx context.Context) {
 	s.imageRead = done
 	s.storageMu.Unlock()
 
+	images, err := s.collectImages(imagesCtx)
+	s.publishImages(done, images, err, true)
+}
+
+func (s *System) publishImages(done chan struct{}, images []model.ImageView, err error, full bool) {
 	defer close(done)
 
-	images, err := s.collectImages(imagesCtx)
 	observedAt := time.Now().UTC()
 
 	s.storageMu.Lock()
@@ -141,6 +145,10 @@ func (s *System) refreshImages(ctx context.Context) {
 	default:
 	}
 
+	if full {
+		s.imageFullAt = observedAt
+	}
+
 	s.images = images
 	s.imagesFreshness = model.CollectionFreshness{ObservedAt: &observedAt, Complete: true}
 }
@@ -150,6 +158,9 @@ func (s *System) refreshStorage(ctx context.Context) {
 	defer s.storageRefreshMu.Unlock()
 
 	observedAt := time.Now().UTC()
+	if s.refreshSharedStorage(ctx, observedAt) {
+		return
+	}
 
 	s.refreshImages(ctx)
 

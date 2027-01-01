@@ -77,7 +77,7 @@ func TestCollectStorageParts(t *testing.T) {
 		{
 			name:         "all parts fail",
 			api:          &fakeDiskUsage{block: allObjects},
-			wantMissing:  []string{StoragePartImages, StoragePartVolumes, StoragePartBuildCache, StoragePartContainers},
+			wantMissing:  []string{StoragePartImages, StoragePartBuildCache, StoragePartContainers, StoragePartVolumes},
 			wantCategory: StorageErrorTimeout,
 		},
 		{
@@ -97,8 +97,12 @@ func TestCollectStorageParts(t *testing.T) {
 			guard := newRequestGuard(requestGuardConfig{MaxConcurrent: 1, FailureLimit: 10})
 
 			got, err := collectStorageParts(t.Context(), guard, tt.api, 20*time.Millisecond)
-			if len(tt.api.calls) != len(storageParts) {
-				t.Fatalf("calls = %v, want one per part", tt.api.calls)
+
+			wantCalls := []types.DiskUsageObject{
+				types.ImageObject, types.BuildCacheObject, types.ContainerObject, types.VolumeObject,
+			}
+			if !slices.Equal(tt.api.calls, wantCalls) {
+				t.Fatalf("calls = %v, want %v", tt.api.calls, wantCalls)
 			}
 
 			if !slices.Equal(got.Missing, tt.wantMissing) {

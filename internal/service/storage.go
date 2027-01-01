@@ -59,19 +59,30 @@ func (s *System) runStorageRefresh(ctx context.Context, interval time.Duration) 
 	s.storageMu.Unlock()
 	s.refreshStorage(ctx)
 
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
+	// Keep the cold snapshot immediate. Anchor subsequent scans to the
+	// clock so startup duration cannot push them onto cron boundaries.
+	timer := time.NewTimer(nextStorageDelay(time.Now(), interval))
+	defer timer.Stop()
 
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case <-timer.C:
+			timer.Reset(nextStorageDelay(time.Now(), interval))
 			s.refreshStorage(ctx)
 		case <-s.imageRefresh:
 			s.refreshImages(ctx)
 		}
 	}
+}
+
+func nextStorageDelay(now time.Time, interval time.Duration) time.Duration {
+	const phase = 2*time.Minute + 35*time.Second
+
+	anchor := now.UTC().Add(-phase).Truncate(interval).Add(phase)
+
+	return interval - now.Sub(anchor)
 }
 
 func (s *System) refreshImages(ctx context.Context) {

@@ -38,13 +38,13 @@ type storagePart struct {
 	object types.DiskUsageObject
 }
 
-// Container sizes are the slowest part on busy hosts, so they run last and
-// cannot starve the cheaper parts of their budget.
+// Separate physical image accounting from the volume walk with the
+// paced container batches. Each part still gets its own full deadline.
 var storageParts = []storagePart{
 	{name: StoragePartImages, object: types.ImageObject},
-	{name: StoragePartVolumes, object: types.VolumeObject},
 	{name: StoragePartBuildCache, object: types.BuildCacheObject},
 	{name: StoragePartContainers, object: types.ContainerObject},
+	{name: StoragePartVolumes, object: types.VolumeObject},
 }
 
 // StoragePartError records why one disk usage part was not collected.

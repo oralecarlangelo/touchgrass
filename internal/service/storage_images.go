@@ -9,6 +9,11 @@ import (
 	"github.com/oralecarlangelo/touchgrass/internal/model"
 )
 
+// A busy layer scan can take longer than a plain list. Avoid starting
+// a duplicate walk at five seconds while keeping a separate, bounded
+// five-second fallback. Interactive refreshes keep their original deadline.
+const sharedImageWait = 10 * time.Second
+
 type sharedStorageQuerier interface {
 	CanShareImages() bool
 	StorageWithImages(context.Context, func([]docker.Image), func(model.StorageUsage)) (model.StorageUsage, error)
@@ -76,7 +81,7 @@ func (s *System) awaitInventory(ctx context.Context, done chan struct{}, candida
 
 			return
 		}
-	case <-time.After(imageListTimeout):
+	case <-time.After(sharedImageWait):
 	case <-ctx.Done():
 	}
 
